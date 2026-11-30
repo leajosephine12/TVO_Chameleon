@@ -300,7 +300,8 @@ p {
 /* Plain buttons in the preview bar share one look: Full screen and, for visitors, Back to review. */
 .fullscreen-button,
 .back-to-review,
-.apply-all-button,
+.bulk-review-action,
+.bulk-review-toggle,
 .recheck-button {
   display: inline-flex;
   align-items: center;
@@ -363,17 +364,78 @@ p {
   justify-content: center;
 }
 
-.apply-all-button {
+.bulk-review {
+  position: relative;
+  display: flex;
+  min-width: 0;
+}
+
+.bulk-review-action {
+  flex: 1;
+  min-width: 0;
+  padding-inline: 8px;
+  border-start-end-radius: 0;
+  border-end-end-radius: 0;
   color: var(--ok);
 }
 
-.apply-all-button:hover:not(:disabled) {
+.bulk-review-toggle {
+  flex: 0 0 36px;
+  padding: 0;
+  border-inline-start: 0;
+  border-start-start-radius: 0;
+  border-end-start-radius: 0;
+}
+
+.bulk-review-action:hover:not(:disabled) {
   background: var(--ok-soft);
 }
 
-.apply-all-button:disabled,
+.bulk-review-toggle:hover:not(:disabled),
+.bulk-review-toggle[aria-expanded='true'] {
+  background: var(--chrome);
+}
+
+.bulk-review-toggle[aria-expanded='true'] svg {
+  transform: rotate(180deg);
+}
+
+.bulk-review-action:disabled,
+.bulk-review-toggle:disabled,
 .recheck-button:disabled {
   opacity: 0.6;
+}
+
+.bulk-review-options {
+  position: absolute;
+  z-index: 5;
+  inset-block-start: calc(100% + 4px);
+  inset-inline-start: 0;
+  min-width: max(100%, 180px);
+  padding: 4px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+  background: var(--card);
+  box-shadow: 0 6px 18px rgb(31 41 51 / 12%);
+}
+
+.bulk-review-options button {
+  width: 100%;
+  min-height: 34px;
+  padding: 5px 8px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  font-size: 13px;
+  text-align: start;
+  white-space: nowrap;
+}
+
+.bulk-review-options button[aria-pressed='true'],
+.bulk-review-options button:hover {
+  background: var(--chrome);
 }
 
 .recheck-button:disabled {

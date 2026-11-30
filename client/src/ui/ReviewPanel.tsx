@@ -9,6 +9,7 @@ import {
   type ReviewVersion,
   type SuggestionGroup,
 } from '../domain/review';
+import { BulkReviewButton } from './BulkReviewButton';
 import { capitalize } from './labels';
 import { SuggestionDetail } from './SuggestionDetail';
 import { SuggestionList } from './SuggestionList';
@@ -110,21 +111,13 @@ export function ReviewPanel({
         </div>
         {onRecheck && (
           <div className="review-actions">
-            <button
-              type="button"
-              className="apply-all-button"
-              disabled={versionCounts.open === 0}
-              onClick={() =>
-                onDecide(
-                  allSuggestions
-                    .filter((suggestion) => statusOf(decisions, suggestion.id) === 'open')
-                    .map((suggestion) => suggestion.id),
-                  'approved',
-                )
-              }
-            >
-              Apply All
-            </button>
+            <BulkReviewButton
+              key={version.id}
+              version={version}
+              decisions={decisions}
+              isLoading={isLoading}
+              onDecide={onDecide}
+            />
             <button type="button" className="recheck-button" onClick={onRecheck} disabled={isLoading}>
               {isLoading ? 'Checking…' : 'Recheck page'}
             </button>
