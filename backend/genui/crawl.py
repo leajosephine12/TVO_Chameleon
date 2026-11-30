@@ -402,8 +402,8 @@ def measure_crawl(snapshot: CrawlSnapshot, *, seed_html: str | None = None) -> l
 
 
 def _seed_anchor_blocks(html: str, page_url: str, seed_url: str) -> list[tuple[str, str, str]]:
-    from app.adaptation_engine import _index_blocks
-    from app.model.adapted_renderer import block_text
+    from app.levels.level1_representation import _index_blocks
+    from app.model.level3_future.adapted_renderer import block_text
 
     soup = BeautifulSoup(html, "html.parser")
     index = _index_blocks(soup)

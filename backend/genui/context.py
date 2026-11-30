@@ -5,8 +5,8 @@ from dataclasses import dataclass, field
 
 from accessibility_metrics.judgement import TEXT_JUDGEMENT
 from accessibility_metrics.thresholds import THRESHOLDS
-from app.adaptation_engine import _index_blocks
-from app.model.adapted_renderer import block_text
+from app.levels.level1_representation import _index_blocks #will be fixed
+from app.model.level3_future.adapted_renderer import block_text
 from bs4 import BeautifulSoup, Tag
 
 from .crawl import CrawlSnapshot
@@ -33,6 +33,7 @@ class Context:
     baseline: list[dict] = field(default_factory=list)  # every finding on the unchanged page, uncapped (for the re-measure gate)
     applied_html: str | None = None  # the page after the proposal being checked (set by the applies_cleanly check)
     crawl_snapshot: CrawlSnapshot | None = None
+    after_findings: list[dict] | None = None  # that page, measured once and shared by the two re-measure checks
 
     def text(self, block_id: str) -> str:
         return block_text(self.index[block_id])
@@ -89,6 +90,7 @@ def build_context(
     *,
     judgement: bool = True,
     crawl_snapshot: CrawlSnapshot | None = None,
+    max_findings: int = MAX_FINDINGS_IN_PROMPT,
 ) -> Context:
     soup = BeautifulSoup(html, "html.parser")
     index = _index_blocks(soup)
@@ -99,7 +101,13 @@ def build_context(
 
     actionable = [f for f in findings if is_actionable(f, index)]
     actionable.sort(key=lambda f: (TIER_ORDER.get(f.get("tier", "F"), 9), list(POLICY).index(f["metric_id"])))
-    actionable = actionable[:MAX_FINDINGS_IN_PROMPT]
+    # Take turns between metrics before cutting: a page with twenty hard paragraphs must not hide every other problem.
+    turns, seen = [], {}
+    for f in actionable:
+        seen[f["metric_id"]] = seen.get(f["metric_id"], 0) + 1
+        turns.append(seen[f["metric_id"]])
+    by_turn = sorted(zip(turns, range(len(actionable))))  # the index keeps the tier order inside each turn
+    actionable = [actionable[i] for _, i in by_turn[:max_findings]]
 
     ctx = Context(html=html, soup=soup, index=index, findings=actionable, blocks={}, crawl_snapshot=crawl_snapshot)
     for f in actionable:

@@ -5,19 +5,20 @@
 
 Same shape as the dyslexia flow: /analyze returns recommendations, the UI collects decisions, /adapted applies them.
 """
-from app.adaptation_engine import _index_blocks
-from app.model.adapted_renderer import apply_adapted_spec, block_text
-from app.model.adapted_ui import _find
-from app.model.adapted_ui_spec import AdaptedUISpec, Change
+from app.levels.level1_representation import _index_blocks #will be fixed
+from app.model.level3_future.adapted_renderer import apply_adapted_spec, block_text
+from app.model.level3_future.adapted_ui import _find
+from app.model.level3_future.adapted_ui_spec import AdaptedUISpec, Change
 from app.model.client import ModelCallError
 from app.model.config import ModelConfigError
 from app.model.runner import ModelOutputError
 from bs4 import BeautifulSoup
 from pydantic import TypeAdapter, ValidationError
 
+from .computed import COMPUTED_METRICS, computed_recommendations
 from .crawl import crawl_unit, measure_crawl
 from .measure import measure
-from .planner import plan_changes
+from .planner import PlanResult, plan_changes
 from .schemas import A11yRecommendation
 
 MODEL_ERRORS = (ModelConfigError, ModelCallError, ModelOutputError)
@@ -59,30 +60,43 @@ def analyze_general(
         crawl_snapshot = crawl_unit(url, html)
         findings.extend(measure_crawl(crawl_snapshot))
         crawl_report = crawl_snapshot.report()
-    recommendations, report, model_error = [], None, None
+    # Layout fixes are computed, not proposed: they ship even when the model step fails (see computed.py).
+    recommendations, computed_rejected = computed_recommendations(html, findings)
+    report, model_error = None, None
     try:
-        plan = plan_changes(html, findings, crawl_snapshot=crawl_snapshot, **plan_options)
-        recommendations, report = plan.recommendations, plan.report()
+        for_model = [f for f in findings if f["metric_id"] not in COMPUTED_METRICS]
+        plan = plan_changes(
+            html, for_model, crawl_snapshot=crawl_snapshot,
+            **{"start_id": len(recommendations) + 1, **plan_options},
+        )
+        recommendations, report = recommendations + plan.recommendations, plan.report()
+        report["rejected"] = computed_rejected + report["rejected"]
     except MODEL_ERRORS as e:
         model_error = str(e)  # the measured findings still ship; the UI can say the model step failed
+        report = PlanResult(recommendations=recommendations, rejected=computed_rejected).report()
     return {"level": "general", "recommendations": recommendations, "model_error": model_error,
             "findings": _capped(findings), "guardrails": report, "crawl": crawl_report}
 
 
-def _edited_change(rec: A11yRecommendation, html: str) -> dict:
-    """The change as stored, with the reviewer's edit of `suggestion` put into the one field it stands for."""
+def _edited_change(rec: A11yRecommendation, html: str) -> tuple[dict | None, str | None]:
+    """(change, None) with the reviewer's edit of `suggestion` put into the one field it stands for, or
+    (None, reason) when the edit cannot be applied. The model's own version is never applied in place of an edit."""
     change = dict(rec.change)
     if rec.status != "edited":
-        return change
-    if change["action"] in _EDIT_FIELD:
-        change[_EDIT_FIELD[change["action"]]] = rec.suggestion
-    elif change["action"] == "replace_text" and rec.original:
+        return change, None
+    action = change["action"]
+    if action in _EDIT_FIELD:
+        change[_EDIT_FIELD[action]] = rec.suggestion
+        return change, None
+    if action == "replace_text":
         tag = _index_blocks(BeautifulSoup(html, "html.parser")).get(rec.block_id)
-        match = _find(block_text(tag), rec.original) if tag is not None else None
-        if match is not None:
-            text = block_text(tag)
-            change["value"] = text[: match.start()] + rec.suggestion + text[match.end():]
-    return change
+        match = _find(block_text(tag), rec.original) if tag is not None and rec.original else None
+        if match is None:
+            return None, "the edited text could not be placed because the original text was not found in the block."
+        text = block_text(tag)
+        change["value"] = text[: match.start()] + rec.suggestion + text[match.end():]
+        return change, None
+    return None, f"a {action} change cannot be edited. Approve it as proposed, or deny it."
 
 
 def apply_general(html: str, recs: list[A11yRecommendation]) -> dict:
@@ -92,8 +106,12 @@ def apply_general(html: str, recs: list[A11yRecommendation]) -> dict:
     for rec in recs:
         if rec.change is None or rec.status not in APPROVED:
             continue
+        stored, why_not = _edited_change(rec, html)
+        if stored is None:
+            reasons[rec.id] = why_not
+            continue
         try:
-            change = _CHANGE.validate_python(_edited_change(rec, html))
+            change = _CHANGE.validate_python(stored)
             AdaptedUISpec(changes=[*changes, change])  # the one-change-per-block rules
         except ValidationError as e:
             first = e.errors()[0]
