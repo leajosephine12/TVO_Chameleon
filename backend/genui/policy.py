@@ -74,10 +74,14 @@ POLICY: dict[str, MetricPolicy] = {
                        "Make this link label specific to its destination and distinguish it from the other targets."),
     "J8": MetricPolicy("Link text varies for the same page", "wcag", ("set_link_text",), 4, "block",
                        "Use the clearest label already used for this destination elsewhere in the unit."),
+    "J6": MetricPolicy("Link text may not match its destination", "wcag", ("set_link_text",), 4, "block",
+                       "Choose a label from allowed_labels only if the destination evidence confirms the link's purpose."),
     "J11": MetricPolicy("Icon has no text", "wcag", ("add_button_label",), 4, "block",
                         "Add a short visible label for what the button does."),
     "J12": MetricPolicy("Alt text is missing or generic", "wcag", ("set_alt_text",), 4, "block",
                         "Describe what the image shows or does, in one short sentence."),
+    "J13": MetricPolicy("Terminology differs across pages", "cognitive", ("replace_text",), 4, "block",
+                        "Replace exactly the quoted term with the glossary form shown in the finding."),
     "J14": MetricPolicy("Button label is vague", "wcag", ("set_button_label",), 4, "block",
                         "Use a verb plus an object, such as 'Send application'."),
     "J15": MetricPolicy("Unclear reference", "reading", ("replace_text",), 2, "judgement",
@@ -85,6 +89,8 @@ POLICY: dict[str, MetricPolicy] = {
     # --- navigation ---
     "N4": MetricPolicy("Navigation order differs across pages", "cognitive", ("reorder_navigation",), 1, "block",
                        "Reorder existing items to match the observed order across sampled pages. Keep every item."),
+    "N5": MetricPolicy("Help link position differs across pages", "cognitive", ("reorder_navigation",), 1, "block",
+                       "Move the help link to target_position. Keep every other navigation item in its relative order."),
     "N8": MetricPolicy("Menu is too large", "cognitive", ("split_list",), 2, "block",
                        f"Cut it into lists under short headings, at most {_t('N8', 'max_links')} links each."),
     # --- layout (CSS only, from the rendered page) ---

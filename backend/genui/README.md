@@ -8,7 +8,7 @@ Nothing about wording, headings, labels, lists or styles is hardcoded: those com
 ```
 page HTML
   -> measure.py       the accessibility engine's findings (T, S, J, N, M metrics; L metrics when the page was rendered)
-  -> crawl.py         optional, bounded same-origin sample for J7, J8 and N4
+  -> crawl.py         optional, bounded same-origin sample for the seven Tier E metrics
   -> context.py       pick the findings the model may act on, and quote the blocks it needs
   -> prompt.py        one prompt, listing only the metrics and typed changes that are on this page
   -> planner.py       ONE model call: {"proposals": [ {metric_id, block_id, rationale, severity, change} ]}
@@ -53,12 +53,8 @@ Thresholds always come from `accessibility_engine` (the metrics PDF), never from
 
 - **Measured by code:** T1 T2 T3 T4 T7 T8, S1 S2 S3 S5, J5 J7 J8 J11 J12 J14, N8, L1 L2 L3 L4 L12, M1
 - **Judged by the model itself** (no code finding; labelled "model judgement"): T9 S4 S6 J15
-- **Crawl:** J7 and J8 can change link text. N4 can reorder an existing flat navigation. Complex navigation and J8 findings without a seed change supported by the evidence are report-only.
-- **Not covered, on purpose:** J6 (similarity definition is not specified for deterministic re-measurement), J13
-  (synonym judgement), N5 (what counts as the same help-link position is ambiguous), and N9 (click-depth root is
-  unspecified and the metric is report-only). Also not covered: metrics with no safe typed change (N1 to N3, N5 to
-  N7, N9 to N11, J1 to J4, J9 to J10, T5, T10, T11, S7, L5 to L11, M2, M3), report-only T6, and the other
-  metrics that need multiple pages but do not yet have a validated measurement.
+- **Crawl:** J6, J7 and J8 can suggest link labels. J13 can propose a glossary substitution.
+  N4 and N5 can reorder a flat navigation. N9 and findings without enough evidence for an edit are report-only.
 
 ## Crawl metrics
 
@@ -71,25 +67,32 @@ Library callers can opt in with `crawl=True` and an absolute public seed URL.
 result = analyze_general(html, url="https://example.org/unit/page", crawl=True)
 ```
 
-`crawl.py` follows direct, unique links from the supplied page on the same scheme, host, and port.
-Links in the main content are tried before links in the surrounding navigation.
+`crawl.py` follows unique links breadth-first on the same scheme, host, and port. Direct links are tried
+before deeper links. At each page, links within the main content are tried before surrounding navigation.
 It samples at most six pages total (including the supplied page), uses a five-second timeout and a one-megabyte
 response limit, accepts HTML only, does not follow redirects, sends no cookies or credentials, and rejects hosts
 that resolve to non-public IP addresses. External links, static assets, and failed fetches are excluded; fetch
 failures appear in `result["crawl"]["warnings"]`.
 
-The only crawl measurements are J7 (one label points to multiple destinations), J8 (different labels for
-one destination), and N4 (shared links in the first comparable `<nav>` appear in a different DOM order).
-The model proposes a typed `set_link_text` or `reorder_navigation` change. The guardrails apply it to a copy of
-the seed and measure it again against the same sampled pages. Navigation changes keep every existing item
-and are accepted only when they reduce the number of sampled pages with conflicting order. The reviewer can
+| Metric | Comparison and validation |
+| --- | --- |
+| J6 | Compare the link label with the fetched destination title and H1 using binary word-vector cosine similarity, excluding common words. The PDF's 0.3 threshold is provisional until calibrated on TVO examples. A proposed label must be a short title or H1 actually observed on the destination. |
+| J7 | Compare the destinations that use the same normalized label. |
+| J8 | Compare labels for the same destination. The seed can use the unique most common label. A tie stays report-only. |
+| J13 | Compare whole-word occurrences from the explicit `UNIT_TERMS` glossary in visible prose. A proposal can replace only the observed alias with the canonical term, and a sampled peer must use that term. Extend the glossary with reviewed curriculum equivalents. |
+| N4 | Compare the DOM order of shared links in the first comparable navigation landmark. |
+| N5 | Compare the help/contact link's landmark and one-based link position. A proposal can move only the help item within the same flat primary navigation to the unique most common peer position. Ambiguous matches and moves between landmarks stay report-only. |
+| N9 | Use the Capture source as the entry page. Report top-level navigation item counts for direct links and lists, plus the shortest observed paths through sampled HTML links. Complex navigation can have an unknown item count. There is no pass/fail click limit. |
+
+The model proposes typed `set_link_text`, `replace_text`, or `reorder_navigation` changes. The guardrails apply
+each proposal to a copy of the seed and measure it again against the same sampled pages. Navigation changes
+keep every existing item and must reduce mismatches without worsening other guarded metrics. The reviewer can
 approve the resulting preview in the app or apply accepted recommendations through `POST /adapted_general`.
 Related pages serve as evidence. The analysis response includes crawl warnings and sampled URLs.
 Recommendations carry `evidence_type="crawl"`, `evidence_websites`, and `evidence_pages`.
 
-J6 and J13 need semantic judgements without a sufficiently defined scoring method; N5's "position" and N9's
-click-depth root are not defined precisely enough for a safe measurement. They are intentionally deferred rather
-than approximated. No crawl metric or crawl-derived evidence is sent to the model unless `crawl=True`.
+The report includes N9 paths and observations that did not yield an edit. Crawl findings enter the model
+context only when the run opts into crawl and the finding is actionable.
 
 ## The guardrails
 

@@ -162,6 +162,29 @@ export function ReviewPanel({
                 {url} · {reason}
               </p>
             ))}
+            {version.crawl.report_findings?.map(({ metric_id, detail, pages }, index) => (
+              <p key={index}>
+                {metric_id} · {detail} Pages · {pages.join(', ')}
+              </p>
+            ))}
+            {version.crawl.navigation && (
+              <details>
+                <summary>N9 · Observed navigation</summary>
+                <p>Entry page · {version.crawl.navigation.entry_page}</p>
+                <ul>
+                  {version.crawl.navigation.routes.map(
+                    ({ page, click_depth, path, top_level_items }, index) => (
+                      <li key={index}>
+                        {page} ·{' '}
+                        {click_depth === null ? 'No path found in the sample' : `${click_depth} click(s)`}
+                        {top_level_items !== null && ` · ${top_level_items} top-level item(s)`}
+                        {path.length > 1 && <div>{path.join(' → ')}</div>}
+                      </li>
+                    ),
+                  )}
+                </ul>
+              </details>
+            )}
           </details>
         )}
         {error && (

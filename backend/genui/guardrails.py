@@ -41,7 +41,8 @@ _SEVERITY_RANK = {"high": 0, "medium": 1, "low": 2}
 _CSS_METRICS = {m for m, p in POLICY.items() if p.actions == ("set_style",)}
 # Counts that must not go up after any change (formula scores are compared per block instead).
 _REGRESSION_METRICS = (
-    "T3", "T4", "S1", "S2", "S3", "S5", "T8", "J5", "J7", "J8", "J11", "J12", "J14", "N4", "N8", "M1",
+    "T3", "T4", "S1", "S2", "S3", "S5", "T8", "J5", "J6", "J7", "J8", "J11", "J12", "J13",
+    "J14", "N4", "N5", "N8", "M1",
 )
 _GENERIC_HEADINGS = {"introduction", "more", "overview", "section", "heading", "untitled", "part 1", "part 2"}
 _ALT_PREFIXES = ("image of", "picture of", "photo of", "graphic of", "icon of")
@@ -61,6 +62,17 @@ def build_change(p: Proposal, ctx: Context):
     from the model's replacement of the flagged words, so the rest of the block cannot drift."""
     if p.block_id not in ctx.index and p.block_id != "page":
         raise ValueError(f"block {p.block_id} does not exist; use only the block_ids you were given.")
+    if p.metric_id in {"J6", "J13", "N5"}:
+        observed = [f["measured"] for f in ctx.findings_for(p.metric_id) if f["block_id"] == p.block_id]
+        if p.metric_id == "J6" and p.change.action == "set_link_text":
+            if not any(p.change.text in m["allowed_labels"] for m in observed):
+                raise ValueError("the label must come from the observed destination title or H1.")
+        if p.metric_id == "J13" and isinstance(p.change, RewriteText):
+            if not any((p.change.original, p.change.value) == (m["original"], m["canonical"]) for m in observed):
+                raise ValueError("replace only the observed term with its glossary form.")
+        if p.metric_id == "N5" and p.change.action == "reorder_navigation":
+            if not any(_moves_only_help(p.change.item_ids, m) for m in observed):
+                raise ValueError("move only the help item to the observed position.")
     if isinstance(p.change, RewriteText):
         text = ctx.text(p.block_id)
         match = _find(text, p.change.original)
@@ -68,6 +80,13 @@ def build_change(p: Proposal, ctx: Context):
             raise ValueError(f"'original' is not in block {p.block_id}; copy it exactly.")
         return ReplaceText(block_id=p.block_id, value=text[: match.start()] + p.change.value + text[match.end():])
     return p.change
+
+
+def _moves_only_help(item_ids: list[str], measured: dict) -> bool:
+    expected = [item["block_id"] for item in measured["items"]]
+    help_id = expected.pop(measured["seed_position"]["position"] - 1)
+    expected.insert(measured["target_position"] - 1, help_id)
+    return item_ids == expected
 
 
 def _expected(change) -> str | None:
@@ -141,6 +160,8 @@ def quotes_exact(p: Proposal, ctx: Context, change) -> list[str]:
 
 
 def facts_preserved(p: Proposal, ctx: Context, change) -> list[str]:
+    if p.metric_id == "J13":
+        return []  # build_change only permits the exact glossary replacement
     if isinstance(p.change, RewriteText):
         before, after = p.change.original, p.change.value
     elif _items_text(change):
@@ -285,10 +306,12 @@ def rationale_numbers(p: Proposal, ctx: Context, change) -> list[str]:
 # ---------- 10-12 apply it, then measure again ----------
 
 def _count(findings: list[dict], metric: str) -> int:
-    if metric == "N4":
+    if metric in {"N4", "N5"}:
         return sum(len(f["measured"]["different_pages"]) for f in findings if f["metric_id"] == metric)
     if metric == "J8":
         return sum(1 for f in findings if f["metric_id"] == metric and not f.get("report_only"))
+    if metric == "J13":
+        return sum(f["measured"]["occurrences"] for f in findings if f["metric_id"] == metric)
     return sum(1 for f in findings if f["metric_id"] == metric)
 
 

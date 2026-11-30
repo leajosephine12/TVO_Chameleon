@@ -48,6 +48,11 @@ export interface CrawlReport {
   websites: string[];
   metrics: string[];
   warnings: { url: string; reason: string }[];
+  report_findings?: { metric_id: string; detail: string; pages: string[] }[];
+  navigation?: {
+    entry_page: string;
+    routes: { page: string; click_depth: number | null; path: string[]; top_level_items: number | null }[];
+  };
 }
 
 /** The result of applying the accepted recommendations. Only the CSS is needed to preview page-wide rules. */

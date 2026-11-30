@@ -21,6 +21,7 @@ PAGES = {
 <a href="/shared">Shared guide</a>
 </body></html>""",
     "https://school.example/shared": "<html><title>Shared destination</title></html>",
+    "https://school.example/other": "<html><title>Other destination</title></html>",
 }
 
 
@@ -31,7 +32,7 @@ def _snapshot():
     return crawl_unit(SEED_URL, SEED_HTML, fetcher=fetch)
 
 
-def test_crawl_selects_only_unique_direct_same_origin_html_pages_and_obeys_page_cap():
+def test_crawl_prioritizes_unique_direct_same_origin_html_pages_and_obeys_page_cap():
     html = """<a href="/one">One</a><a href="/one#top">Same page</a>
     <a href="https://elsewhere.example/two">External</a><a href="/file.pdf">PDF</a>
     <a href="/three">Three</a>"""
@@ -128,13 +129,90 @@ def test_only_supported_crawl_metrics_are_measured():
     findings = measure_crawl(_snapshot())
     metrics = {finding["metric_id"] for finding in findings}
 
-    assert metrics == {"J7", "J8", "N4"}
+    assert metrics == {"J6", "J7", "J8", "N4", "N9"}
     assert all(finding.get("crawl", {}).get("websites") == ["https://school.example"] for finding in findings)
     nav = next(f for f in findings if f["metric_id"] == "N4")
     assert nav["block_id"] == "nav-1"
     assert nav["report_only"] is False
     assert Counter(f["metric_id"] for f in findings)["J7"] == 2
     assert any(f["metric_id"] == "J8" and f["block_id"] == "a-3" for f in findings)
+
+
+def test_j6_uses_the_sampled_destination_heading_and_applies_only_the_observed_label(monkeypatch):
+    from genui import analyze_general, apply_general
+
+    seed = '<h1>Unit</h1><a href="/geometry">Budget worksheet</a>'
+    peer = '<title>Geometry</title><h1>Geometry practice</h1>'
+    snapshot = crawl_unit(SEED_URL, seed, fetcher=lambda _: peer)
+    monkeypatch.setenv("MODEL_MOCK", "1")
+    monkeypatch.setattr("genui.service.crawl_unit", lambda url, html: snapshot)
+    result = analyze_general(seed, SEED_URL, crawl=True, judgement=False)
+    rec = next(rec for rec in result["recommendations"] if rec.type == "J6")
+    assert rec.original == "Budget worksheet"
+    assert rec.suggestion == "Geometry practice"
+    assert rec.evidence_pages == [SEED_URL, "https://school.example/geometry"]
+    applied = apply_general(seed, [rec.model_copy(update={"status": "accepted"})])
+    assert not any(f["metric_id"] == "J6" for f in measure_crawl(snapshot, seed_html=applied["adapted_html"]))
+
+
+def test_j13_replaces_only_glossary_terms_seen_in_related_prose(monkeypatch):
+    from genui import analyze_general, apply_general
+
+    seed = '<h1>Unit</h1><a href="/practice">Practice</a><p>Open the web site to start.</p>'
+    peer = '<h1>Practice</h1><p>The website has examples.</p>'
+    snapshot = crawl_unit(SEED_URL, seed, fetcher=lambda _: peer)
+    monkeypatch.setenv("MODEL_MOCK", "1")
+    monkeypatch.setattr("genui.service.crawl_unit", lambda url, html: snapshot)
+    result = analyze_general(seed, SEED_URL, crawl=True, judgement=False)
+    rec = next(rec for rec in result["recommendations"] if rec.type == "J13")
+    assert rec.original == "web site" and rec.suggestion == "website"
+    applied = apply_general(seed, [rec.model_copy(update={"status": "accepted"})])
+    assert "Open the website to start." in applied["adapted_html"]
+    assert not any(f["metric_id"] == "J13" for f in measure_crawl(snapshot, seed_html=applied["adapted_html"]))
+
+
+def test_n5_moves_only_help_in_the_same_landmark_after_approval(monkeypatch):
+    from bs4 import BeautifulSoup
+    from genui import analyze_general, apply_general
+
+    seed = '<h1>Unit</h1><nav><a href="/help">Help</a><a href="/math">Math</a><a href="/reading">Reading</a></nav>'
+    peer = '<nav><a href="/next">Next</a><a href="/guide">Guide</a><a href="/help">Help</a></nav>'
+    snapshot = crawl_unit(SEED_URL, seed, fetcher=lambda _: peer, max_pages=2)
+    monkeypatch.setenv("MODEL_MOCK", "1")
+    monkeypatch.setattr("genui.service.crawl_unit", lambda url, html: snapshot)
+    result = analyze_general(seed, SEED_URL, crawl=True, judgement=False)
+    rec = next(rec for rec in result["recommendations"] if rec.type == "N5")
+    assert rec.change["item_ids"] == ["a-2", "a-3", "a-1"]
+    applied = apply_general(seed, [rec.model_copy(update={"status": "accepted"})])
+    assert [a.get_text() for a in BeautifulSoup(applied["adapted_html"], "html.parser").nav.find_all("a")] == [
+        "Math", "Reading", "Help",
+    ]
+    assert not any(f["metric_id"] == "N5" for f in measure_crawl(snapshot, seed_html=applied["adapted_html"]))
+
+
+def test_n5_different_landmark_is_report_only():
+    seed = '<nav><a href="/help">Help</a><a href="/math">Math</a></nav>'
+    peer = '<footer><a href="/help">Help</a></footer>'
+    snapshot = crawl_unit(SEED_URL, seed, fetcher=lambda _: peer, max_pages=2)
+    row = next(f for f in measure_crawl(snapshot) if f["metric_id"] == "N5")
+    assert row["report_only"] is True
+
+
+def test_n9_reports_bounded_observed_paths_and_top_level_counts():
+    seed = '<nav><a href="/lesson">Lesson</a></nav>'
+    related = {
+        "https://school.example/lesson": '<nav><div><a href="/quiz">Quiz</a></div></nav>',
+        "https://school.example/quiz": '<main>Quiz questions</main>',
+    }
+    snapshot = crawl_unit(SEED_URL, seed, fetcher=related.__getitem__)
+    depth = next(f for f in measure_crawl(snapshot) if f["metric_id"] == "N9")
+    assert depth["report_only"] is True
+    assert depth["measured"]["routes"][-1] == {
+        "page": "https://school.example/quiz", "click_depth": 2, "top_level_items": None,
+        "path": [SEED_URL, "https://school.example/lesson", "https://school.example/quiz"],
+    }
+    assert depth["measured"]["routes"][0]["top_level_items"] == 1
+    assert depth["measured"]["routes"][1]["top_level_items"] is None
 
 
 def test_prioritizes_original_content_links_in_a_saved_capture():
@@ -198,6 +276,7 @@ def test_general_http_uses_distinct_render_and_crawl_urls(monkeypatch):
     response = client.post("/analyze_general", json={**body, "crawl_url": SEED_URL})
     assert response.status_code == 200
     assert response.json()["crawl"]["enabled"] is True
+    assert response.json()["crawl"]["navigation"]["entry_page"] == SEED_URL
     assert rendered == [local_url, local_url]
     assert crawled == [(SEED_URL, SEED_HTML)]
 

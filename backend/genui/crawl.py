@@ -4,18 +4,19 @@ from __future__ import annotations
 
 import http.client
 import ipaddress
+import math
 import re
 import socket
 import ssl
 import time
-from collections import Counter
+from collections import Counter, deque
 from collections.abc import Callable
 from dataclasses import dataclass
 from urllib.parse import urljoin, urlsplit, urlunsplit
 
 from bs4 import BeautifulSoup, Tag
 
-from accessibility_metrics.thresholds import finding
+from accessibility_metrics.thresholds import THRESHOLDS, finding
 from app.levels.level1_representation import _index_blocks
 from app.model.level3_future.adapted_renderer import block_text, navigation_items
 from app.model.level3_future.adapted_ui_spec import MAX_ITEMS
@@ -24,7 +25,18 @@ MAX_CRAWL_PAGES = 6
 CRAWL_TIMEOUT_SECONDS = 5
 MAX_CRAWL_RESPONSE_BYTES = 1_000_000
 # Restrict crawl findings to the supported metrics from docs/metrics.pdf.
-CRAWL_METRICS = ("J7", "J8", "N4")
+CRAWL_METRICS = ("J6", "J7", "J8", "J13", "N4", "N5", "N9")
+# Only explicit equivalents count as the same concept. Extend this glossary as curricula are reviewed.
+UNIT_TERMS = {
+    "email": ("e-mail",),
+    "website": ("web site",),
+    "least common multiple": ("lowest common multiple",),
+    "greatest common factor": ("highest common factor",),
+}
+_HELP_LABELS = {"help", "get help", "contact", "contact us", "support", "help and support"}
+_PROSE_TAGS = {"p", "li", "h1", "h2", "h3", "h4", "h5", "h6", "blockquote"}
+_LANDMARKS = ("header", "nav", "main", "aside", "footer")
+_LABEL_STOPWORDS = {"a", "an", "and", "the", "of", "to", "for", "in", "on", "read", "open", "view"}
 _SKIP_EXTENSIONS = {
     ".7z", ".avi", ".css", ".csv", ".doc", ".docx", ".gif", ".gz", ".ico", ".jpeg", ".jpg",
     ".js", ".json", ".mp3", ".mp4", ".pdf", ".png", ".ppt", ".pptx", ".svg", ".tar", ".webp",
@@ -155,7 +167,7 @@ def _page_link_entries(
             anchors.sort(key=lambda anchor: id(anchor) not in content_ids)
     for anchor in anchors:
         label = _label(anchor)
-        if not label:
+        if not label or not _visible_for_comparison(anchor):
             continue
         target = _link_target(anchor, page_url, seed_url)
         if target:
@@ -281,19 +293,20 @@ def crawl_unit(
     fetcher: Callable[[str], str] = _fetch_html,
     max_pages: int = MAX_CRAWL_PAGES,
 ) -> CrawlSnapshot:
-    """Fetch a bounded sample of direct same-origin links from the page being analyzed."""
+    """Sample same-origin links breadth-first, with the Capture source as the entry page."""
     if max_pages < 1 or max_pages > MAX_CRAWL_PAGES:
         raise ValueError(f"max_pages must be between 1 and {MAX_CRAWL_PAGES}.")
     seed_url = _canonical_url(seed_url)
     pages = [CrawledPage(seed_url, seed_html)]
     warnings: list[dict[str, str]] = []
-    candidates = _page_links(seed_html, seed_url, seed_url)
+    candidates = deque(target for _, target in _page_links(seed_html, seed_url, seed_url))
+    seen = {seed_url}
     attempts = 1
-    for _, target in candidates:
-        if target == seed_url:
+    while candidates and attempts < max_pages:
+        target = candidates.popleft()
+        if target in seen:
             continue
-        if attempts >= max_pages:
-            break
+        seen.add(target)
         attempts += 1
         try:
             html = fetcher(target)
@@ -301,15 +314,82 @@ def crawl_unit(
             warnings.append({"url": target, "reason": str(exc)})
             continue
         pages.append(CrawledPage(target, html))
+        if attempts < max_pages:
+            candidates.extend(link for _, link in _page_links(html, target, seed_url) if link not in seen)
     snapshot = CrawlSnapshot(seed_url, tuple(pages), tuple(warnings))
     return snapshot
 
 
-def _page_title(html: str) -> str:
-    soup = BeautifulSoup(html, "html.parser")
-    title = soup.title.get_text(" ", strip=True) if soup.title else ""
-    heading = soup.find("h1")
-    return _WHITESPACE.sub(" ", title or (heading.get_text(" ", strip=True) if heading else "")).strip()
+def _page_headings(soup: BeautifulSoup) -> list[str]:
+    return list(dict.fromkeys(_label(tag) for tag in (soup.find("h1"), soup.title) if tag and _label(tag)))
+
+
+def _label_similarity(left: str, right: str) -> float:
+    def tokens(value: str) -> set[str]:
+        return set(re.findall(r"[^\W_]+", value.casefold())) - _LABEL_STOPWORDS
+
+    first, second = tokens(left), tokens(right)
+    return len(first & second) / math.sqrt(len(first) * len(second)) if first and second else 0.0
+
+
+def _crawl_evidence(snapshot: CrawlSnapshot, urls) -> dict:
+    return {"pages": list(dict.fromkeys(_display_url(url) for url in urls)), "websites": snapshot.websites}
+
+
+def _visible_for_comparison(tag: Tag) -> bool:
+    return not any(
+        node.has_attr("hidden") or str(node.get("aria-hidden", "")).lower() == "true"
+        for node in (tag, *tag.parents) if isinstance(node, Tag)
+    )
+
+
+def _term_examples(soup: BeautifulSoup) -> list[tuple[str, str]]:
+    examples = []
+    for block_id, tag in _index_blocks(soup).items():
+        if tag.name not in _PROSE_TAGS or tag.find_parent(["header", "nav", "aside", "footer", "template"]):
+            continue
+        if not _visible_for_comparison(tag) or tag.find(list(_PROSE_TAGS)):
+            continue
+        if text := block_text(tag):
+            examples.append((block_id, text))
+    return examples
+
+
+def _term_pattern(term: str) -> re.Pattern:
+    return re.compile(r"(?<![\w-])" + re.escape(term) + r"(?![\w-])", re.IGNORECASE)
+
+
+def _terminology_findings(snapshot: CrawlSnapshot, pages: list[dict]) -> list[dict]:
+    source = pages[0]
+    samples = {page["url"]: _term_examples(page["soup"]) for page in pages}
+    findings = []
+    for canonical, aliases in UNIT_TERMS.items():
+        standard = _term_pattern(canonical)
+        references = []
+        for page in pages[1:]:
+            match = next((text for _, text in samples[page["url"]] if standard.search(text)), None)
+            if match:
+                references.append({"page": page["url"], "excerpt": match[:160]})
+        if not references:
+            continue
+        for block_id, text in samples[source["url"]]:
+            for alias in aliases:
+                matches = list(_term_pattern(alias).finditer(text))
+                if not matches:
+                    continue
+                original = matches[0].group()
+                replacement = canonical.upper() if original.isupper() else (
+                    canonical.capitalize() if original[0].isupper() else canonical
+                )
+                row = finding(
+                    "J13", block_id,
+                    {"original": original, "canonical": replacement, "occurrences": len(matches),
+                     "references": [{**ref, "page": _display_url(ref["page"])} for ref in references]},
+                    f"{original!r} differs from the glossary term {replacement!r} used on related pages.",
+                )
+                row["crawl"] = _crawl_evidence(snapshot, [source["url"], *(ref["page"] for ref in references)])
+                findings.append(row)
+    return findings
 
 
 def _primary_navigation(soup: BeautifulSoup, page_url: str, seed_url: str) -> tuple[Tag | None, tuple[str, ...]]:
@@ -324,8 +404,109 @@ def _primary_navigation(soup: BeautifulSoup, page_url: str, seed_url: str) -> tu
     return None, ()
 
 
-def _nav_order(html: str, page_url: str, seed_url: str) -> tuple[str, ...]:
-    return _primary_navigation(BeautifulSoup(html, "html.parser"), page_url, seed_url)[1]
+def _help_position(page: dict) -> dict | None:
+    anchors = page["soup"].find_all("a", href=True)
+    matches = [
+        anchor for anchor in anchors
+        if _label(anchor).casefold() in _HELP_LABELS
+        and _visible_for_comparison(anchor)
+        and _link_target(anchor, page["url"], page["url"])
+    ]
+    if len(matches) != 1:
+        return None
+    anchor = matches[0]
+    landmark = anchor.find_parent(list(_LANDMARKS))
+    container = landmark or page["soup"].body or page["soup"]
+    links = [
+        link for link in container.find_all("a", href=True)
+        if _visible_for_comparison(link) and _link_target(link, page["url"], page["url"])
+    ]
+    position = next(index for index, link in enumerate(links, 1) if link is anchor)
+    region = landmark.name if landmark else "body"
+    if region == "nav":
+        outer = landmark.find_parent(["header", "main", "aside", "footer"])
+        if outer:
+            region = f"{outer.name}/nav"
+    return {
+        "region": region, "position": position, "label": _label(anchor),
+        "target": _display_url(_link_target(anchor, page["url"], page["url"])),
+        "primary_nav": landmark is page["nav"] and landmark is not None,
+    }
+
+
+def _help_finding(snapshot: CrawlSnapshot, pages: list[dict], nav_block: str, items: list[dict]) -> dict | None:
+    positions = [(page["url"], _help_position(page)) for page in pages]
+    seed = positions[0][1]
+    peers = [(url, p) for url, p in positions[1:] if p is not None]
+    if not peers:
+        return None
+    if seed is None:
+        row = finding(
+            "N5", "page", {"different_pages": [], "positions": [{"page": _display_url(url), **p} for url, p in peers]},
+            "Related pages have a help link, but a single comparable help link could not be identified on this Capture.",
+        )
+        row["report_only"] = True
+        row["crawl"] = _crawl_evidence(snapshot, [snapshot.seed_url, *(url for url, _ in peers)])
+        return row
+    seed_location = (seed["region"], seed["position"])
+    different = [url for url, p in peers if (p["region"], p["position"]) != seed_location]
+    if not different:
+        return None
+    counts = Counter((p["region"], p["position"]) for _, p in peers)
+    common = [location for location, count in counts.items() if count == max(counts.values())]
+    target_position = common[0][1] if len(common) == 1 and common[0][0] == seed["region"] else None
+    safe = (
+        seed["primary_nav"] and target_position is not None and target_position != seed["position"]
+        and target_position <= len(items) and seed["position"] <= len(items)
+        and items[seed["position"] - 1]["target"] == seed["target"]
+    )
+    row = finding(
+        "N5", nav_block if safe else "page",
+        {"seed_position": seed, "target_position": target_position, "items": items if safe else [],
+         "different_pages": [_display_url(url) for url in different],
+         "positions": [{"page": _display_url(url), **p} for url, p in peers]},
+        f"The help link is in {seed['region']} at position {seed['position']} on the analyzed page "
+        f"and in a different position on {len(different)} sampled page(s).",
+    )
+    row["report_only"] = not safe
+    row["crawl"] = _crawl_evidence(snapshot, [snapshot.seed_url, *(url for url, _ in peers)])
+    return row
+
+
+def _depth_finding(snapshot: CrawlSnapshot, pages: list[dict]) -> dict:
+    sampled = {page["url"]: page for page in pages}
+    paths = {snapshot.seed_url: [snapshot.seed_url]}
+    pending = deque(paths)
+    while pending:
+        current = pending.popleft()
+        for _, target in sampled[current]["links"]:
+            if target in sampled and target not in paths:
+                paths[target] = [*paths[current], target]
+                pending.append(target)
+    routes = []
+    for page in pages:
+        path = paths.get(page["url"])
+        routes.append({
+            "page": _display_url(page["url"]), "click_depth": len(path) - 1 if path else None,
+            "path": [_display_url(url) for url in path] if path else [],
+            "top_level_items": _top_level_nav_count(page["nav"]),
+        })
+    max_depth = max(row["click_depth"] for row in routes if row["click_depth"] is not None)
+    row = finding(
+        "N9", "page",
+        {"entry_page": _display_url(snapshot.seed_url), "routes": routes, "max_observed_depth": max_depth},
+        f"From this Capture as the entry page, the deepest observed path was {max_depth} click(s).",
+    )
+    row["report_only"] = True
+    row["crawl"] = _crawl_evidence(snapshot, sampled)
+    return row
+
+
+def _top_level_nav_count(nav: Tag | None) -> int | None:
+    children = nav.find_all(recursive=False) if nav else []
+    if not children or any(child.name not in {"a", "ul", "ol"} for child in children):
+        return None
+    return sum(1 if child.name == "a" else len(child.find_all("li", recursive=False)) for child in children)
 
 
 def _seed_nav_items(html: str, url: str) -> tuple[str, list[dict]]:
@@ -353,8 +534,6 @@ def _order_differs(first: tuple[str, ...], other: tuple[str, ...]) -> bool:
 def measure_crawl(snapshot: CrawlSnapshot, *, seed_html: str | None = None) -> list[dict]:
     """Measure only the crawl metrics with a defined calculation; unsupported metrics stay excluded."""
     pages = list(snapshot.pages)
-    if len(pages) < 2:
-        return []
     if seed_html is not None:
         pages = [
             CrawledPage(page.url, seed_html) if page.url == snapshot.seed_url else page
@@ -362,12 +541,17 @@ def measure_crawl(snapshot: CrawlSnapshot, *, seed_html: str | None = None) -> l
         ]
     page_data = []
     for page in pages:
+        soup = BeautifulSoup(page.html, "html.parser")
+        nav, nav_order = _primary_navigation(soup, page.url, snapshot.seed_url)
+        headings = _page_headings(soup)
         page_data.append({
-            "url": page.url,
-            "title": _page_title(page.html),
+            "url": page.url, "soup": soup, "headings": headings, "title": headings[0] if headings else "",
             "links": _page_link_entries(page.html, page.url, snapshot.seed_url),
-            "nav_order": _nav_order(page.html, page.url, snapshot.seed_url),
+            "nav": nav, "nav_order": nav_order,
         })
+    depth = _depth_finding(snapshot, page_data)
+    if len(pages) < 2:
+        return [depth]
 
     label_groups: dict[str, list[dict]] = {}
     target_groups: dict[str, list[dict]] = {}
@@ -379,7 +563,22 @@ def measure_crawl(snapshot: CrawlSnapshot, *, seed_html: str | None = None) -> l
 
     findings: list[dict] = []
     seed_page = page_data[0]
+    page_headings = {p["url"]: p["headings"] for p in page_data}
     for label, target, block_id in _seed_anchor_blocks(pages[0].html, snapshot.seed_url, snapshot.seed_url):
+        headings = page_headings.get(target, [])
+        if headings and target != snapshot.seed_url:
+            similarity = max(_label_similarity(label, heading) for heading in headings)
+            if similarity < THRESHOLDS["J6"]["min_similarity"]:
+                titles = [heading for heading in headings if len(heading) <= 40 and _label_similarity(heading, heading) == 1.0]
+                row = finding(
+                    "J6", block_id,
+                    {"label": label, "target": _display_url(target), "destination_headings": headings,
+                     "allowed_labels": titles, "similarity": round(similarity, 3)},
+                    f"Link label {label!r} has low word similarity to the sampled destination title or H1.",
+                )
+                row["report_only"] = not titles
+                row["crawl"] = _crawl_evidence(snapshot, [snapshot.seed_url, target])
+                findings.append(row)
         group = label_groups.get(_WHITESPACE.sub(" ", label).strip().casefold(), [])
         targets = sorted({entry["target"] for entry in group})
         if len(targets) > 1:
@@ -429,8 +628,8 @@ def measure_crawl(snapshot: CrawlSnapshot, *, seed_html: str | None = None) -> l
         for page in page_data[1:]
         if _order_differs(seed_page["nav_order"], page["nav_order"])
     ]
+    nav_block, items = _seed_nav_items(pages[0].html, snapshot.seed_url)
     if nav_differences:
-        nav_block, items = _seed_nav_items(pages[0].html, snapshot.seed_url)
         f = finding(
             "N4",
             nav_block,
@@ -447,7 +646,10 @@ def measure_crawl(snapshot: CrawlSnapshot, *, seed_html: str | None = None) -> l
         f["crawl"] = {"pages": [_display_url(snapshot.seed_url), *(item["url"] for item in nav_differences)],
                       "websites": snapshot.websites}
         findings.append(f)
-    return findings
+    help_position = _help_finding(snapshot, page_data, nav_block, items)
+    if help_position:
+        findings.append(help_position)
+    return [*findings, *_terminology_findings(snapshot, page_data), depth]
 
 
 def _seed_anchor_blocks(html: str, page_url: str, seed_url: str) -> list[tuple[str, str, str]]:
@@ -456,6 +658,8 @@ def _seed_anchor_blocks(html: str, page_url: str, seed_url: str) -> list[tuple[s
     ids = {id(tag): block_id for block_id, tag in index.items()}
     anchors = []
     for anchor in soup.find_all("a", href=True):
+        if not _visible_for_comparison(anchor):
+            continue
         label = block_text(anchor)
         target = _link_target(anchor, page_url, seed_url)
         if label and target and id(anchor) in ids:

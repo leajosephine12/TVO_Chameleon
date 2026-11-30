@@ -60,8 +60,14 @@ def analyze_general(
         if not seed_url:
             raise ValueError("crawl=True requires the analyzed page's absolute URL.")
         crawl_snapshot = crawl_unit(seed_url, html)
-        findings.extend(measure_crawl(crawl_snapshot))
+        crawl_findings = measure_crawl(crawl_snapshot)
+        findings.extend(crawl_findings)
         crawl_report = crawl_snapshot.report()
+        crawl_report["report_findings"] = [
+            {"metric_id": f["metric_id"], "detail": f["detail"], "pages": f["crawl"]["pages"]}
+            for f in _capped([f for f in crawl_findings if f.get("report_only") and f["metric_id"] != "N9"], 5)
+        ]
+        crawl_report["navigation"] = next(f["measured"] for f in crawl_findings if f["metric_id"] == "N9")
     # Layout fixes are computed, not proposed: they ship even when the model step fails (see computed.py).
     recommendations, computed_rejected = computed_recommendations(html, findings)
     report, model_error = None, None

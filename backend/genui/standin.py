@@ -61,6 +61,8 @@ def _proposal(finding: dict, data: dict) -> dict | None:
             return make({"action": "split_paragraph", "parts": parts}, "Paragraph cut into shorter ones.")
     if m == "J5":
         return make({"action": "set_link_text", "text": f"Read about {_slug_words(block.get('href', ''))}"[:40]}, "Link text now says where it goes.")
+    if m == "J6" and measured.get("allowed_labels"):
+        return make({"action": "set_link_text", "text": measured["allowed_labels"][0]}, "Name the sampled destination.")
     if m == "J7":
         title = measured.get("destination_title")
         if title:
@@ -79,6 +81,14 @@ def _proposal(finding: dict, data: dict) -> dict | None:
                              key=lambda item: order.index(item["target"])))
         item_ids = [(next(common) if item["target"] in order else item)["block_id"] for item in items]
         return make({"action": "reorder_navigation", "item_ids": item_ids}, "Match the sampled navigation order.")
+    if m == "N5" and measured.get("items"):
+        ids = [item["block_id"] for item in measured["items"]]
+        help_item = ids.pop(measured["seed_position"]["position"] - 1)
+        ids.insert(measured["target_position"] - 1, help_item)
+        return make({"action": "reorder_navigation", "item_ids": ids}, "Match the help link position on related pages.")
+    if m == "J13":
+        return make({"action": "replace_text", "original": measured["original"], "value": measured["canonical"]},
+                    "Use the glossary term seen on related pages.")
     if m == "J11":
         hint = (block.get("hint") or "").split()
         return make({"action": "add_button_label", "label": (" ".join(hint[:2]).title() if hint else "Open")[:40], "placement": "after_icon"},
