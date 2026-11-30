@@ -40,7 +40,6 @@ export function SuggestionDetail({ suggestion, status, onDecide, onPrevious, onN
       </div>
 
       <div className="chips">
-        {suggestion.crawlEvidence && <span className="chip">Crawl evidence</span>}
         <span className="chip">
           <i className={`dot dot-${suggestion.category}`} aria-hidden="true" />
           {CATEGORY_LABEL[suggestion.category]}
@@ -53,6 +52,19 @@ export function SuggestionDetail({ suggestion, status, onDecide, onPrevious, onN
         )}
       </div>
       {suggestion.evidence && <p className="evidence">Source: {suggestion.evidence}</p>}
+      {suggestion.crawlEvidence && (
+        <details className="evidence">
+          <summary>Related page sources</summary>
+          <ul>
+            {(suggestion.crawlEvidence.pages.length
+              ? suggestion.crawlEvidence.pages
+              : suggestion.crawlEvidence.websites
+            ).map((source) => (
+              <li key={source}>{source}</li>
+            ))}
+          </ul>
+        </details>
+      )}
 
       <div className="decision">
         <button

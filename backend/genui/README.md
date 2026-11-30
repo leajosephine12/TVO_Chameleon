@@ -8,7 +8,7 @@ Nothing about wording, headings, labels, lists or styles is hardcoded: those com
 ```
 page HTML
   -> measure.py       the accessibility engine's findings (T, S, J, N, M metrics; L metrics when the page was rendered)
-  -> crawl.py         optional, bounded same-origin sample for the seven Tier E metrics
+  -> crawl.py         bounded same-origin sample for the seven Tier E metrics
   -> context.py       pick the findings the model may act on, and quote the blocks it needs
   -> prompt.py        one prompt, listing only the metrics and typed changes that are on this page
   -> planner.py       ONE model call: {"proposals": [ {metric_id, block_id, rationale, severity, change} ]}
@@ -58,9 +58,11 @@ Thresholds always come from `accessibility_engine` (the metrics PDF), never from
 
 ## Crawl metrics
 
-Crawl is off by default. In the Capture review, enable **Check related pages for General suggestions**.
-The UI sends the local snapshot as `url` for layout rendering and its original public URL as `crawl_url`
-to opt into crawling on `POST /analyze_general`. Saved links use `data-orig-href` when the capture replaced them with `#`.
+The Capture review automatically includes cross-page suggestions when the Capture has a public source URL.
+It reuses saved General and Dyslexia results and fills a separate crawl cache only if needed. The UI calls
+`POST /analyze_general` with `crawl_only: true` and the public `crawl_url` for that step. This request skips
+browser rendering and ordinary model suggestions. **Recheck page** intentionally refreshes all results
+for the Capture. Saved links use `data-orig-href` when the capture replaced them with `#`.
 Library callers can opt in with `crawl=True` and an absolute public seed URL.
 
 ```python
@@ -90,6 +92,10 @@ keep every existing item and must reduce mismatches without worsening other guar
 approve the resulting preview in the app or apply accepted recommendations through `POST /adapted_general`.
 Related pages serve as evidence. The analysis response includes crawl warnings and sampled URLs.
 Recommendations carry `evidence_type="crawl"`, `evidence_websites`, and `evidence_pages`.
+General suggestions stay in one review list. Identical proposed patches share a card, and an overlapping
+cross-page replacement yields to the existing page suggestion. Relevant URLs appear under **Related page
+sources** on that suggestion. Report-only findings, including N9, are grouped in a collapsed disclosure
+below the suggestions.
 
 The report includes N9 paths and observations that did not yield an edit. Crawl findings enter the model
 context only when the run opts into crawl and the finding is actionable.

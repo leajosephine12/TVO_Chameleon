@@ -9,6 +9,7 @@ export interface CaptureProgress {
 }
 
 const POLL_MS = 800;
+const RECONNECT_MS = 3000;
 const IDLE: CaptureProgress = { status: 'idle', log: [], error: null };
 
 /** Lists earlier captures and runs new ones. `onCaptured` must be stable, as with useCallback. */
@@ -20,18 +21,25 @@ export function useCaptures(gateway: CaptureGateway, onCaptured: (capture: PageC
 
   useEffect(() => {
     let cancelled = false;
-    gateway
-      .listCaptures()
-      .then((list) => {
+    let retryTimer: ReturnType<typeof setTimeout>;
+
+    const loadCaptures = async () => {
+      try {
+        const list = await gateway.listCaptures();
         if (cancelled) return;
-        setCaptures(latestCapturePerLink(list));
+        setCaptures((current) => latestCapturePerLink([...list, ...current]));
         setServerReachable(true);
-      })
-      .catch(() => {
-        if (!cancelled) setServerReachable(false);
-      });
+      } catch {
+        if (cancelled) return;
+        setServerReachable(false);
+        retryTimer = setTimeout(loadCaptures, RECONNECT_MS);
+      }
+    };
+
+    void loadCaptures();
     return () => {
       cancelled = true;
+      clearTimeout(retryTimer);
     };
   }, [gateway]);
 

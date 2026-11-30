@@ -29,20 +29,39 @@ const STUB_PAGE = '<html><head></head><body><p>Text</p></body></html>';
  */
 const GENERAL_VERSION_ID = 'general';
 const DYSLEXIA_VERSION_ID = 'dyslexia';
+const CRAWL_CACHE_ID = 'general-crawl';
+const STORAGE_PREFIX = 'tvo-chameleon:capture-analysis:v1:';
 
 /** What one of the two analyses found for its version, or the reason there is nothing. */
 interface Found {
   suggestions: Suggestion[];
   note: string;
   crawl?: CrawlReport;
-  /** True when the analysis could not be run at all, so the next visit to the page should try again. */
-  failed?: boolean;
+  /** True when a step of the analysis needs to be retried on the next visit. */
+  retry?: boolean;
 }
 
 const notRun = (error: unknown): Found => {
   console.warn('The analysis could not be run:', error);
-  return { suggestions: [], note: ANALYSIS_UNAVAILABLE_NOTE, failed: true };
+  return { suggestions: [], note: ANALYSIS_UNAVAILABLE_NOTE, retry: true };
 };
+
+function readSavedAnalysis(key: string): Found | undefined {
+  try {
+    const saved = JSON.parse(localStorage.getItem(key) ?? 'null') as Found | null;
+    if (saved && Array.isArray(saved.suggestions) && typeof saved.note === 'string') return saved;
+  } catch {
+    // An invalid entry or unavailable storage is a cache miss.
+  }
+}
+
+function saveAnalysis(key: string, found: Found): void {
+  try {
+    localStorage.setItem(key, JSON.stringify(found));
+  } catch {
+    // The result remains usable in memory if storage is full or unavailable.
+  }
+}
 
 /** What a page's suggestions need besides the change itself: the page they are on and its lesson tabs. */
 interface Placement {
@@ -89,17 +108,41 @@ export function findLessonFrame(pageHtml: string): string | null {
 }
 
 function originalPageUrl(html: string, fallback?: string): string | undefined {
-  const document = new DOMParser().parseFromString(html, 'text/html');
-  const source = document.documentElement.getAttribute('data-captured-from') || fallback;
-  if (!source) return undefined;
-  try {
-    const url = new URL(source);
-    if (['http:', 'https:'].includes(url.protocol) && !url.username && !url.password) return url.href;
-  } catch {
-    // Older captures may lack a valid source URL.
+  const doc = new DOMParser().parseFromString(html, 'text/html');
+  for (const source of [doc.documentElement.getAttribute('data-captured-from'), fallback]) {
+    if (!source) continue;
+    try {
+      const url = new URL(source);
+      if (['http:', 'https:'].includes(url.protocol) && !url.username && !url.password) return url.href;
+    } catch {
+      // Fall back to the Capture metadata if the document source is invalid.
+    }
   }
 }
 
+function withCrawl(general: Found, crawl: Found, html: string): Found {
+  const suggestions = [...general.suggestions];
+  const doc = new DOMParser().parseFromString(html, 'text/html');
+  const replacementTarget = (suggestion: Suggestion) =>
+    suggestion.targetSelector && suggestion.patches.some(({ kind }) => kind !== 'css')
+      ? doc.querySelector(suggestion.targetSelector)
+      : null;
+  const baseTargets = general.suggestions.map(replacementTarget).filter((target) => target !== null);
+  for (const suggestion of crawl.suggestions) {
+    const patches = JSON.stringify(suggestion.patches);
+    const duplicate = suggestions.findIndex((existing) => JSON.stringify(existing.patches) === patches);
+    if (duplicate !== -1) {
+      suggestions[duplicate] = { ...suggestions[duplicate], crawlEvidence: suggestion.crawlEvidence };
+      continue;
+    }
+    // Keep the existing single-page approval path if the two analyses could replace the same content.
+    const target = replacementTarget(suggestion);
+    if (target && baseTargets.some((existing) => existing.contains(target) || target.contains(existing)))
+      continue;
+    suggestions.push(suggestion);
+  }
+  return { ...general, suggestions, crawl: crawl.crawl };
+}
 /**
  * Builds the review of a captured page from what the analysis backend finds in it.
  * Pages without an analysis (the sample page) and decisions come from `fallback`.
@@ -128,75 +171,117 @@ export function createAnalysisReviewRepository(
     return { suggestions: placed(suggestions, recommendations, placement), note: '' };
   }
 
-  async function generalSuggestions(
-    html: string,
-    htmlUrl: string,
-    placement: Placement,
-    crawl: boolean,
-    crawlUrl?: string,
-  ): Promise<Found> {
+  async function generalSuggestions(html: string, htmlUrl: string, placement: Placement): Promise<Found> {
     const absoluteUrl = new URL(htmlUrl, window.location.origin).href;
-    const {
-      recommendations,
-      modelError,
-      layoutError,
-      crawl: crawlReport,
-    } = await analysis.analyzeGeneral(html, absoluteUrl, crawlUrl);
+    const { recommendations, modelError, layoutError } = await analysis.analyzeGeneral(html, absoluteUrl);
 
     const suggestions = suggestionsFromGeneralRecommendations(recommendations, indexBlocks(html));
     if (modelError) console.warn(`Language model step failed: ${modelError}`);
     if (layoutError) console.warn(`Layout check could not open the page: ${layoutError}`);
-    const notes = [
-      modelError && MODEL_UNAVAILABLE_NOTE,
-      layoutError && LAYOUT_UNCHECKED_NOTE,
-      crawl && !crawlUrl && 'Related pages could not be checked because this Capture has no source URL.',
-    ];
+    const notes = [modelError && MODEL_UNAVAILABLE_NOTE, layoutError && LAYOUT_UNCHECKED_NOTE];
     return {
       suggestions: placed(suggestions, recommendations, placement, `${GENERAL_VERSION_ID}-`),
       note: notes.filter(Boolean).join(' '),
-      crawl: crawlReport?.enabled ? crawlReport : undefined,
-      failed: crawlReport?.enabled && crawlReport.pages.length < 2 && crawlReport.warnings.length > 0,
+      retry: Boolean(modelError || layoutError),
     };
   }
 
-  /**
-   * What each analysis found for each page, kept for as long as the app is open. The language model can take
-   * minutes, so going back to a page that was already analysed must not run it again. An analysis that could
-   * not be run (the backend was down) is not kept, so the next visit tries that one again; the other
-   * version's result stays, with the ids its decisions were saved under.
-   */
-  const results = new Map<string, Promise<Found>>();
-  function once(key: string, run: () => Promise<Found>): Promise<Found> {
-    let result = results.get(key);
-    if (!result) {
-      result = run().catch(notRun);
-      results.set(key, result);
-      void result.then((found) => found.failed && results.delete(key));
+  async function crawlSuggestions(html: string, sourceUrl: string, placement: Placement): Promise<Found> {
+    const warning = (reason: string) => ({ url: new URL(sourceUrl).origin, reason });
+    try {
+      const result = await analysis.analyzeCrawl(html, sourceUrl);
+      const { recommendations, modelError, crawl } = result;
+      if (!crawl?.enabled) throw new Error('Crawl report was missing.');
+      const suggestions = suggestionsFromGeneralRecommendations(recommendations, indexBlocks(html));
+      return {
+        suggestions: placed(suggestions, recommendations, placement, `${GENERAL_VERSION_ID}-`),
+        note: '',
+        crawl: modelError
+          ? { ...crawl, warnings: [...crawl.warnings, warning('Crawl suggestions could not be generated.')] }
+          : crawl,
+      };
+    } catch (error) {
+      console.warn('Related pages could not be checked:', error);
+      return {
+        suggestions: [],
+        note: '',
+        retry: true,
+        crawl: {
+          enabled: true,
+          pages: [],
+          websites: [],
+          metrics: [],
+          warnings: [warning('The related-page analysis did not respond.')],
+        },
+      };
     }
+  }
+
+  // Share in-flight work and keep results usable even if browser storage is unavailable.
+  const results = new Map<string, Promise<Found>>();
+  function analyseVersion(
+    pageUrl: string,
+    versionId: string,
+    forceAnalysis: boolean,
+    run: () => Promise<Found>,
+  ): Promise<Found> {
+    // Each capture has a new URL, including when the same source page is captured again.
+    const key = `${STORAGE_PREFIX}${pageUrl}#${versionId}`;
+    if (!forceAnalysis) {
+      const existing = results.get(key);
+      if (existing) return existing;
+      const saved = readSavedAnalysis(key);
+      if (saved) {
+        const result = Promise.resolve(saved);
+        results.set(key, result);
+        return result;
+      }
+    }
+    const result = run()
+      .catch(notRun)
+      .then((found) => {
+        // An older request may finish after a recheck. Only the current result can update the cache.
+        if (results.get(key) === result) {
+          if (found.retry) results.delete(key);
+          else saveAnalysis(key, found);
+        }
+        return found;
+      });
+    results.set(key, result);
     return result;
   }
 
   /** Runs both analyses on the same HTML. One failing leaves the other version's suggestions in place. */
-  async function analysePage(page: ReviewedPage, crawl: boolean) {
+  async function analysePage(page: ReviewedPage, forceAnalysis: boolean) {
     const pageHtml = await fetchText(page.url);
     const targetFrame = findLessonFrame(pageHtml);
     const htmlUrl = targetFrame ? folderOf(page.url) + targetFrame : page.url;
     // Both the backend and indexBlocks count tags in this exact string, so their block ids always agree.
     const html = normalizeHtml(targetFrame ? await fetchText(htmlUrl) : pageHtml);
-    const crawlUrl = crawl ? originalPageUrl(html, page.sourceUrl) : undefined;
 
     const lessonTabs = standardLessonTabs(readLessonTabs(html));
     const placement = { pageUrl: page.url, knownTabIds: new Set(lessonTabs.map((tab) => tab.id)) };
-    const [general, dyslexia] = await Promise.all([
-      once(`${page.url}#${GENERAL_VERSION_ID}${crawl ? '#crawl' : ''}`, () =>
-        generalSuggestions(html, htmlUrl, placement, crawl, crawlUrl),
+    const sourceUrl = originalPageUrl(html, page.sourceUrl);
+    const [general, dyslexia, crawl] = await Promise.all([
+      analyseVersion(page.url, GENERAL_VERSION_ID, forceAnalysis, () =>
+        generalSuggestions(html, htmlUrl, placement),
       ),
-      once(`${page.url}#${DYSLEXIA_VERSION_ID}`, () => dyslexiaSuggestions(html, placement)),
+      analyseVersion(page.url, DYSLEXIA_VERSION_ID, forceAnalysis, () =>
+        dyslexiaSuggestions(html, placement),
+      ),
+      sourceUrl
+        ? analyseVersion(page.url, CRAWL_CACHE_ID, forceAnalysis, () =>
+            crawlSuggestions(html, sourceUrl, placement),
+          )
+        : undefined,
     ]);
     return {
       targetFrame,
       lessonTabs,
-      found: { [GENERAL_VERSION_ID]: general, [DYSLEXIA_VERSION_ID]: dyslexia } as Record<string, Found>,
+      found: {
+        [GENERAL_VERSION_ID]: crawl ? withCrawl(general, crawl, html) : general,
+        [DYSLEXIA_VERSION_ID]: dyslexia,
+      } as Record<string, Found>,
     };
   }
 
@@ -214,7 +299,7 @@ export function createAnalysisReviewRepository(
     );
 
   return {
-    loadSession: async (page, { crawl = false } = {}) => {
+    loadSession: async (page, { forceAnalysis = false } = {}) => {
       const base = await fallback.loadSession(page);
       if (page.url === samplePage.url) return base;
 
@@ -223,7 +308,7 @@ export function createAnalysisReviewRepository(
         suggestions: [],
       }));
       try {
-        const { targetFrame, lessonTabs, found } = await analysePage(page, crawl);
+        const { targetFrame, lessonTabs, found } = await analysePage(page, forceAnalysis);
         return { ...base, targetFrame, lessonTabs, versions: withAnalysis(blankVersions, found) };
       } catch (error) {
         // Without the captured page there is nothing to analyse, so say what is missing instead of failing.
@@ -237,6 +322,6 @@ export function createAnalysisReviewRepository(
         };
       }
     },
-    saveDecision: fallback.saveDecision,
+    saveDecisions: fallback.saveDecisions,
   };
 }

@@ -48,14 +48,16 @@ def analyze_general(
     *,
     crawl: bool = False,
     crawl_url: str | None = None,
+    crawl_only: bool = False,
     **plan_options,
 ) -> dict:
     findings = measure(html, url, uncapped=True)
     if rendered:
         findings += rendered["findings"]
     crawl_snapshot = None
+    crawl_findings = []
     crawl_report = {"enabled": False, "pages": [], "websites": [], "metrics": [], "warnings": []}
-    if crawl:
+    if crawl or crawl_only:
         seed_url = crawl_url or url
         if not seed_url:
             raise ValueError("crawl=True requires the analyzed page's absolute URL.")
@@ -69,13 +71,15 @@ def analyze_general(
         ]
         crawl_report["navigation"] = next(f["measured"] for f in crawl_findings if f["metric_id"] == "N9")
     # Layout fixes are computed, not proposed: they ship even when the model step fails (see computed.py).
-    recommendations, computed_rejected = computed_recommendations(html, findings)
+    recommendations, computed_rejected = ([], []) if crawl_only else computed_recommendations(html, findings)
     report, model_error = None, None
     try:
-        for_model = [f for f in findings if f["metric_id"] not in COMPUTED_METRICS]
+        for_model = crawl_findings if crawl_only else [f for f in findings if f["metric_id"] not in COMPUTED_METRICS]
+        options = {"start_id": len(recommendations) + 1, **plan_options}
+        if crawl_only:
+            options["judgement"] = False
         plan = plan_changes(
-            html, for_model, crawl_snapshot=crawl_snapshot,
-            **{"start_id": len(recommendations) + 1, **plan_options},
+            html, for_model, crawl_snapshot=crawl_snapshot, baseline_findings=findings, **options,
         )
         recommendations, report = recommendations + plan.recommendations, plan.report()
         report["rejected"] = computed_rejected + report["rejected"]
@@ -83,7 +87,7 @@ def analyze_general(
         model_error = str(e)  # the measured findings still ship; the UI can say the model step failed
         report = PlanResult(recommendations=recommendations, rejected=computed_rejected).report()
     return {"level": "general", "recommendations": recommendations, "model_error": model_error,
-            "findings": _capped(findings), "guardrails": report, "crawl": crawl_report}
+            "findings": _capped(crawl_findings if crawl_only else findings), "guardrails": report, "crawl": crawl_report}
 
 
 def _edited_change(rec: A11yRecommendation, html: str) -> tuple[dict | None, str | None]:

@@ -281,6 +281,28 @@ def test_general_http_uses_distinct_render_and_crawl_urls(monkeypatch):
     assert crawled == [(SEED_URL, SEED_HTML)]
 
 
+def test_crawl_only_http_returns_cross_page_results_without_running_layout_or_page_planner(monkeypatch):
+    from fastapi.testclient import TestClient
+    from main import app
+
+    monkeypatch.setenv("MODEL_MOCK", "1")
+    monkeypatch.setattr("genui.service.crawl_unit", lambda url, html: _snapshot())
+
+    def unexpected(*args, **kwargs):
+        pytest.fail("crawl-only requests must not render or generate normal layout suggestions")
+
+    monkeypatch.setattr("accessibility_metrics.rendered.rendered_checks", unexpected)
+    monkeypatch.setattr("genui.service.computed_recommendations", unexpected)
+    response = TestClient(app).post("/analyze_general", json={
+        "html": SEED_HTML, "crawl_url": SEED_URL, "crawl_only": True,
+    })
+    assert response.status_code == 200
+    result = response.json()
+    assert result["crawl"]["enabled"]
+    assert result["recommendations"]
+    assert all(rec["evidence_type"] == "crawl" and rec["evidence_pages"] for rec in result["recommendations"])
+
+
 def test_crawl_recommendations_use_guardrails_and_remeasure_against_crawl_snapshot(monkeypatch):
     from genui import analyze_general, apply_general
     from genui.standin import standin_caller
@@ -304,7 +326,7 @@ def test_crawl_recommendations_use_guardrails_and_remeasure_against_crawl_snapsh
     assert {rec.type for rec in recommendations} == {"J7", "J8"}
     assert all(rec.evidence_type == "crawl" for rec in recommendations)
     assert all(rec.evidence_websites == ["https://school.example"] for rec in recommendations)
-    assert all("Websites used: https://school.example" in rec.evidence for rec in recommendations)
+    assert all(rec.evidence_pages and "https://" not in rec.evidence for rec in recommendations)
     assert all(rec.change["action"] == "set_link_text" for rec in recommendations)
     assert '"crawl":' in prompts[0][1]["content"]
     assert "First destination" in prompts[0][1]["content"]

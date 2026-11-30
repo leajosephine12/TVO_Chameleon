@@ -91,6 +91,7 @@ class AnalyzeRequest(BaseModel):
 class GeneralAnalyzeRequest(AnalyzeRequest):
     # The public source is separate from the URL used to render a local snapshot.
     crawl_url: HttpUrl | None = None
+    crawl_only: bool = False
 
 class AdaptRequest(BaseModel):
     html: str
@@ -128,6 +129,8 @@ def analyze_general_page(req: GeneralAnalyzeRequest):
     crawl_url = req.crawl_url
     if crawl_url is not None and (crawl_url.username or crawl_url.password):
         raise HTTPException(status_code=422, detail="Crawl source URLs cannot contain credentials.")
+    if req.crawl_only and (crawl_url is None or req.render):
+        raise HTTPException(status_code=422, detail="Crawl-only analysis needs a crawl_url and render must be false.")
     layout_error = None
     try:
         html, rendered = _page(req)
@@ -137,8 +140,10 @@ def analyze_general_page(req: GeneralAnalyzeRequest):
         if not req.html:
             raise HTTPException(status_code=502, detail=f"The page could not be rendered: {e}")
         html, rendered, layout_error = req.html, None, (str(e).splitlines() or [type(e).__name__])[0]
-    result = analyze_general(html, req.url, rendered, crawl=crawl_url is not None,
-                             crawl_url=str(crawl_url) if crawl_url is not None else None)
+    result = analyze_general(
+        html, req.url, rendered, crawl=crawl_url is not None,
+        crawl_url=str(crawl_url) if crawl_url is not None else None, crawl_only=req.crawl_only,
+    )
     return {**result, "layout_error": layout_error}
 
 

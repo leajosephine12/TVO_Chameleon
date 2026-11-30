@@ -14,7 +14,7 @@ model prompt instead.
 2. **CODE+NLP** — deterministic but needs a local NLP model (spaCy parser,
    sentence embeddings). Still no LLM judgement; add after bucket 1 works.
 3. **CRAWL** — needs multiple pages of the unit. The GenUI library has an
-   opt-in bounded same-origin crawl for J6–J8, J13, N4, N5 and N9.
+   bounded same-origin crawl for J6–J8, J13, N4, N5 and N9.
    Semantic or underspecified metrics stay deferred; see `backend/genui/README.md`.
 4. **MODEL** — real judgement. These are *not* coded. They become
    instructions in the backend's model-call prompts ("check whether each
@@ -134,9 +134,10 @@ bounded; crawled pages inform recommendations but are never modified.
 | N5 | Implemented for flat navigation | Compare the help link's semantic landmark and ordinal. Move only the help item within the same flat landmark when sampled peers agree. Other differences are report-only. |
 | N9 | Report-only | Count top-level navigation items and report observed click depth from the Capture source through sampled links. |
 
-The crawl is opt-in in the review UI, via `crawl_url` on `POST /analyze_general`, or via
-`analyze_general(..., crawl=True)`. It stays on the same scheme/host/port,
-only, capped at six pages including the seed, and uses bounded HTML-only
+The review UI automatically requests missing crawl results for Captures with a source URL.
+The API uses `crawl_url` and `crawl_only: true` for an incremental check. Library callers can
+use `analyze_general(..., crawl=True)`. It stays on the same scheme/host/port,
+is capped at six pages including the seed, and uses bounded HTML-only
 requests. Crawl findings retain the metric source, sampled page URLs and website
 origins. Recommendations are marked as crawl evidence and can change only the seed.
 

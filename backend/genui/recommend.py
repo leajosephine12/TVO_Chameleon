@@ -16,13 +16,7 @@ def _finding_for(p: Proposal, ctx: Context) -> dict | None:
 def evidence(p: Proposal, ctx: Context) -> str:
     f = _finding_for(p, ctx)
     if f is not None:
-        value = f"{p.metric_id}: {f['detail']} Limit: {f['threshold']}. Source: {f['source']}."
-        crawl = f.get("crawl")
-        if crawl:
-            pages = ", ".join(crawl.get("pages", []))
-            websites = ", ".join(crawl.get("websites", []))
-            value += f" Crawl evidence. Pages: {pages}. Websites used: {websites}."
-        return value
+        return f"{p.metric_id}: {f['detail']} Limit: {f['threshold']}. Source: {f['source']}."
     limit, source = threshold_source(p.metric_id)
     return f"model judgement / {p.metric_id}: {limit}. Source: {source}."
 
