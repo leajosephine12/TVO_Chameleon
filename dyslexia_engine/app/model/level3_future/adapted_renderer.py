@@ -3,7 +3,7 @@
 import re
 from dataclasses import dataclass, field
 
-from bs4 import BeautifulSoup, NavigableString, Tag
+from bs4 import BeautifulSoup, Comment, NavigableString, Tag
 
 from ...levels.level1_representation import _index_blocks
 from .adapted_ui_spec import AdaptedUISpec
@@ -160,6 +160,19 @@ def _replace_button_text(soup: BeautifulSoup, tag: Tag, label: str) -> bool:
             tag.append(span)
     tag["aria-label"] = label
     return True
+
+
+def navigation_items(tag: Tag) -> list[Tag]:
+    """The movable items of a flat nav, or an empty list for more complex markup."""
+    if tag.name != "nav":
+        return []
+    children = tag.find_all(recursive=False)
+    if len(children) == 1 and children[0].name in {"ul", "ol"}:
+        items = children[0].find_all(recursive=False)
+        if all(item.name == "li" and len(item.find_all("a")) == 1 and not item.find(["nav", "ul", "ol"])
+               for item in items):
+            return items
+    return children if all(child.name == "a" for child in children) else []
 
 
 def apply_adapted_spec(html: str, spec: AdaptedUISpec) -> RenderResult:
@@ -321,6 +334,19 @@ def apply_adapted_spec(html: str, spec: AdaptedUISpec) -> RenderResult:
                         part.append(item.extract())
                     pieces += [heading, part]
                 tag.replace_with(*pieces)
+            elif change.action == "reorder_navigation":
+                items = navigation_items(tag)
+                ordered = [index.get(item_id) for item_id in change.item_ids]
+                if len(ordered) != len(items) or {id(item) for item in ordered} != {id(item) for item in items}:
+                    raise ValueError("item ids must contain every current navigation item exactly once")
+                slots = []
+                for item in items:
+                    slot = Comment("navigation item slot")
+                    item.insert_before(slot)
+                    item.extract()
+                    slots.append(slot)
+                for slot, item in zip(slots, ordered):
+                    slot.replace_with(item)
             elif change.action == "stop_autoplay":
                 if tag.name not in {"video", "audio"}:
                     raise ValueError("target is not a video or audio element")

@@ -7,29 +7,30 @@ import type { ReviewRepository } from './ports';
  * `isLoading` is true from the moment the page changes until its review has arrived. Until then `session`
  * still holds the previous page's review, so callers must not show it as this page's.
  */
-export function useReviewSession(repository: ReviewRepository, page: ReviewedPage) {
+export function useReviewSession(repository: ReviewRepository, page: ReviewedPage, crawl = false) {
   const [session, setSession] = useState<ReviewSession | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [loadedPageUrl, setLoadedPageUrl] = useState<string | null>(null);
+  const [loaded, setLoaded] = useState<{ page: ReviewedPage; crawl: boolean } | null>(null);
 
   useEffect(() => {
     let cancelled = false;
+    setError(null);
     repository
-      .loadSession(page)
-      .then((loaded) => {
+      .loadSession(page, { crawl })
+      .then((review) => {
         if (cancelled) return;
-        setSession(loaded);
-        setLoadedPageUrl(page.url);
+        setSession(review);
+        setLoaded({ page, crawl });
       })
       .catch(() => {
         if (cancelled) return;
         setError('The review could not be loaded.');
-        setLoadedPageUrl(page.url); // nothing more is coming for this page
+        setLoaded({ page, crawl });
       });
     return () => {
       cancelled = true;
     };
-  }, [repository, page]);
+  }, [repository, page, crawl]);
 
   const decide = useCallback(
     (suggestionId: string, status: ReviewStatus) => {
@@ -46,5 +47,5 @@ export function useReviewSession(repository: ReviewRepository, page: ReviewedPag
     [repository, session],
   );
 
-  return { session, error, decide, isLoading: loadedPageUrl !== page.url };
+  return { session, error, decide, isLoading: loaded?.page !== page || loaded?.crawl !== crawl };
 }

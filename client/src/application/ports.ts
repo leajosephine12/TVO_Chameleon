@@ -4,7 +4,7 @@ import type { ReviewedPage, ReviewSession, ReviewStatus } from '../domain/review
 
 /** What the app needs from a data source. A server-backed version implements this same interface. */
 export interface ReviewRepository {
-  loadSession(page: ReviewedPage): Promise<ReviewSession>;
+  loadSession(page: ReviewedPage, options?: { crawl?: boolean }): Promise<ReviewSession>;
   saveDecision(suggestionId: string, status: ReviewStatus): Promise<void>;
 }
 
@@ -20,6 +20,6 @@ export interface AnalysisGateway {
   /** The dyslexia rules (fonts, spacing, colours, italics). */
   analyze(html: string): Promise<Analysis>;
   /** General accessibility. `url` is where the backend can open the same page to measure its layout. */
-  analyzeGeneral(html: string, url: string): Promise<GeneralAnalysis>;
+  analyzeGeneral(html: string, url: string, crawlUrl?: string): Promise<GeneralAnalysis>;
   adapt(html: string, recommendations: Recommendation[]): Promise<Adaptation>;
 }

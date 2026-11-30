@@ -72,6 +72,13 @@ def _proposal(finding: dict, data: dict) -> dict | None:
             label = max(common, key=lambda item: (item[1], -len(item[0])))[0]
             if label != block.get("text"):
                 return make({"action": "set_link_text", "text": label[:80]}, "Link text now matches the label used elsewhere.")
+    if m == "N4" and measured.get("items"):
+        order = measured["other_orders"][0]["order"]
+        items = measured["items"]
+        common = iter(sorted((item for item in items if item["target"] in order),
+                             key=lambda item: order.index(item["target"])))
+        item_ids = [(next(common) if item["target"] in order else item)["block_id"] for item in items]
+        return make({"action": "reorder_navigation", "item_ids": item_ids}, "Match the sampled navigation order.")
     if m == "J11":
         hint = (block.get("hint") or "").split()
         return make({"action": "add_button_label", "label": (" ".join(hint[:2]).title() if hint else "Open")[:40], "placement": "after_icon"},

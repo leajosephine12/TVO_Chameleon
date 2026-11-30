@@ -8,7 +8,7 @@ Nothing about wording, headings, labels, lists or styles is hardcoded: those com
 ```
 page HTML
   -> measure.py       the accessibility engine's findings (T, S, J, N, M metrics; L metrics when the page was rendered)
-  -> crawl.py         optional, bounded same-origin sample for J7/J8 and report-only N4
+  -> crawl.py         optional, bounded same-origin sample for J7, J8 and N4
   -> context.py       pick the findings the model may act on, and quote the blocks it needs
   -> prompt.py        one prompt, listing only the metrics and typed changes that are on this page
   -> planner.py       ONE model call: {"proposals": [ {metric_id, block_id, rationale, severity, change} ]}
@@ -46,14 +46,14 @@ The model answers with a **typed change**: a closed list defined in
 | `stop_autoplay` | Remove autoplay and show the controls |
 | `set_style` | A short list of safe CSS properties, with checked values |
 
-## Metrics covered (27 model-actionable metrics)
+## Metrics covered
 
 `policy.py` is the one table that says which metric may be fixed with which change, where, and how many times.
 Thresholds always come from `accessibility_engine` (the metrics PDF), never from this package.
 
 - **Measured by code:** T1 T2 T3 T4 T7 T8, S1 S2 S3 S5, J5 J7 J8 J11 J12 J14, N8, L1 L2 L3 L4 L12, M1
 - **Judged by the model itself** (no code finding; labelled "model judgement"): T9 S4 S6 J15
-- **Crawl report only:** N4 (navigation order; no safe typed action to move navigation elements).
+- **Crawl:** J7 and J8 can change link text. N4 can reorder an existing flat navigation. Complex navigation and J8 findings without a seed change supported by the evidence are report-only.
 - **Not covered, on purpose:** J6 (similarity definition is not specified for deterministic re-measurement), J13
   (synonym judgement), N5 (what counts as the same help-link position is ambiguous), and N9 (click-depth root is
   unspecified and the metric is report-only). Also not covered: metrics with no safe typed change (N1 to N3, N5 to
@@ -62,23 +62,30 @@ Thresholds always come from `accessibility_engine` (the metrics PDF), never from
 
 ## Crawl metrics
 
-Pass `crawl=True` to opt in; crawling is disabled by default, and requires the analyzed page's absolute `url`.
+Crawl is off by default. In the Capture review, enable **Check related pages for General suggestions**.
+The UI sends the local snapshot as `url` for layout rendering and its original public URL as `crawl_url`
+to opt into crawling on `POST /analyze_general`. Saved links use `data-orig-href` when the capture replaced them with `#`.
+Library callers can opt in with `crawl=True` and an absolute public seed URL.
 
 ```python
 result = analyze_general(html, url="https://example.org/unit/page", crawl=True)
 ```
 
-`crawl.py` only follows direct, unique links from the supplied page, and only to the same scheme, host, and port.
+`crawl.py` follows direct, unique links from the supplied page on the same scheme, host, and port.
+Links in the main content are tried before links in the surrounding navigation.
 It samples at most six pages total (including the supplied page), uses a five-second timeout and a one-megabyte
 response limit, accepts HTML only, does not follow redirects, sends no cookies or credentials, and rejects hosts
 that resolve to non-public IP addresses. External links, static assets, and failed fetches are excluded; fetch
 failures appear in `result["crawl"]["warnings"]`.
 
-The only crawl measurements are J7 (the same link label points to multiple destinations), J8 (a destination's
-label differs from the unit's most common label), and N4 (shared links in the first non-empty `<nav>` appear in a
-different DOM order). J7/J8 can produce normal typed `set_link_text` recommendations on the analyzed page. Crawled pages
-are evidence only and are never modified. N4 is returned as a report-only finding. Recommendations carry
-`evidence_type="crawl"` and `evidence_websites`; their evidence text also lists the pages and websites used.
+The only crawl measurements are J7 (one label points to multiple destinations), J8 (different labels for
+one destination), and N4 (shared links in the first comparable `<nav>` appear in a different DOM order).
+The model proposes a typed `set_link_text` or `reorder_navigation` change. The guardrails apply it to a copy of
+the seed and measure it again against the same sampled pages. Navigation changes keep every existing item
+and are accepted only when they reduce the number of sampled pages with conflicting order. The reviewer can
+approve the resulting preview in the app or apply accepted recommendations through `POST /adapted_general`.
+Related pages serve as evidence. The analysis response includes crawl warnings and sampled URLs.
+Recommendations carry `evidence_type="crawl"`, `evidence_websites`, and `evidence_pages`.
 
 J6 and J13 need semantic judgements without a sufficiently defined scoring method; N5's "position" and N9's
 click-depth root are not defined precisely enough for a safe measurement. They are intentionally deferred rather

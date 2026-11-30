@@ -28,7 +28,9 @@ interface Props {
 
 export function ReviewWorkspace({ repository, captureGateway, samplePage }: Props) {
   const [page, setPage] = useState(samplePage);
-  const { session, error, decide, isLoading } = useReviewSession(repository, page);
+  const [crawlByPage, setCrawlByPage] = useState<Record<string, boolean>>({});
+  const crawlEnabled = crawlByPage[page.url] ?? false;
+  const { session, error, decide, isLoading } = useReviewSession(repository, page, crawlEnabled);
 
   // A capture takes minutes. The new page opens by itself only if the reviewer is still on the page they
   // started it from; if they moved on, it waits for them to open it, so their review is not taken away.
@@ -172,6 +174,15 @@ export function ReviewWorkspace({ repository, captureGateway, samplePage }: Prop
             activeGroupId={activeGroupId}
             isLoading={isLoading}
             error={error}
+            crawlEnabled={crawlEnabled}
+            onCrawlChange={
+              page.url === samplePage.url
+                ? undefined
+                : (enabled) => {
+                    setCrawlByPage((current) => ({ ...current, [page.url]: enabled }));
+                    setActiveVersionId('general');
+                  }
+            }
             onGroupChange={setActiveGroupId}
             onVersionChange={setActiveVersionId}
             onSelect={(id) => setSelectedIds((ids) => ({ ...ids, [version.id]: id }))}

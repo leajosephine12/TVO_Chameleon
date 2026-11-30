@@ -14,7 +14,7 @@ model prompt instead.
 2. **CODE+NLP** — deterministic but needs a local NLP model (spaCy parser,
    sentence embeddings). Still no LLM judgement; add after bucket 1 works.
 3. **CRAWL** — needs multiple pages of the unit. The GenUI library has an
-   opt-in bounded same-origin crawl for J7/J8 and a report-only N4 comparison.
+   opt-in bounded same-origin crawl for J7, J8 and N4.
    Semantic or underspecified metrics stay deferred; see `backend/genui/README.md`.
 4. **MODEL** — real judgement. These are *not* coded. They become
    instructions in the backend's model-call prompts ("check whether each
@@ -127,18 +127,18 @@ bounded; crawled pages inform recommendations but are never modified.
 | ID | Status | Measurement / action |
 |---|---|---|
 | J7 | Implemented | Exact repeated link label with multiple destinations; the model may propose a typed `set_link_text` change on the analyzed page. |
-| J8 | Implemented | A link to a shared destination whose label differs from the unique most-common label in the sample; the model may normalize that page's link label with `set_link_text`. Ties are not proposed. |
-| N4 | Report-only | Compare the relative DOM order of shared links in the first navigation landmark; no element-moving action is supported. |
+| J8 | Implemented | Report inconsistent labels for a shared destination. The model may propose `set_link_text` when the seed differs from the unique most-common label. Other inconsistencies are report-only. |
+| N4 | Implemented for flat navigation | Compare the DOM order of shared links in the first comparable navigation landmark. The model may propose `reorder_navigation` when the seed navigation is flat. Complex markup remains report-only. |
 | J6 | Deferred | The metric's `< 0.3` similarity threshold does not define a similarity algorithm; no reproducible re-measure gate yet. |
 | J13 | Deferred | Inconsistent terminology requires synonym/concept judgement; no deterministic candidate rule is defined. |
 | N5 | Deferred | "Same place" for help/contact links does not define DOM, landmark, or visual position. |
 | N9 | Deferred | Click depth is report-only, and the metrics document does not specify the root page from which depth is measured. |
 
-The crawl is opt-in (`analyze_general(..., crawl=True)`), same scheme/host/port
+The crawl is opt-in in the review UI, via `crawl_url` on `POST /analyze_general`, or via
+`analyze_general(..., crawl=True)`. It stays on the same scheme/host/port,
 only, capped at six pages including the seed, and uses bounded HTML-only
 requests. Crawl findings retain the metric source, sampled page URLs and website
-origins. J7/J8 recommendations are explicitly marked as crawl evidence; N4
-findings carry no suggested change.
+origins. Recommendations are marked as crawl evidence and can change only the seed.
 
 ## Bucket 4 — MODEL judgement (prompt instructions, never coded)
 

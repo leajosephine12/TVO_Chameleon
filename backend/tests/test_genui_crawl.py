@@ -98,15 +98,108 @@ def test_fetch_rejects_non_public_resolved_addresses_before_connecting(monkeypat
         _fetch_html("http://school.example/private")
 
 
-def test_only_crawl_metrics_are_measured_and_n4_is_report_only():
+def test_fetch_reads_close_delimited_html(monkeypatch):
+    from email.message import Message
+    from types import SimpleNamespace
+
+    class Connection:
+        def __init__(self, *args):
+            self.sock = SimpleNamespace(settimeout=lambda _: None)
+
+        def request(self, *args, **kwargs):
+            pass
+
+        def getresponse(self):
+            self.sock = None  # HTTPConnection detaches the socket for connection-close responses
+            headers = Message()
+            headers["Content-Type"] = "text/html"
+            parts = iter([b"<title>Related</title>", b""])
+            return SimpleNamespace(status=200, headers=headers, read1=lambda _: next(parts))
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr("genui.crawl._resolved_public_address", lambda *args: None)
+    monkeypatch.setattr("genui.crawl._PinnedHTTPConnection", Connection)
+    assert _fetch_html("http://school.example/") == "<title>Related</title>"
+
+
+def test_only_supported_crawl_metrics_are_measured():
     findings = measure_crawl(_snapshot())
     metrics = {finding["metric_id"] for finding in findings}
 
     assert metrics == {"J7", "J8", "N4"}
     assert all(finding.get("crawl", {}).get("websites") == ["https://school.example"] for finding in findings)
-    assert next(f for f in findings if f["metric_id"] == "N4")["report_only"] is True
+    nav = next(f for f in findings if f["metric_id"] == "N4")
+    assert nav["block_id"] == "nav-1"
+    assert nav["report_only"] is False
     assert Counter(f["metric_id"] for f in findings)["J7"] == 2
     assert any(f["metric_id"] == "J8" and f["block_id"] == "a-3" for f in findings)
+
+
+def test_prioritizes_original_content_links_in_a_saved_capture():
+    html = """<nav><a href="#" data-orig-href="https://school.example/menu">Menu</a></nav>
+    <main><a href="#panel" data-orig-href="https://school.example/unit">Tab</a>
+    <a href="#" data-orig-href="https://school.example/lesson">Lesson</a></main>"""
+    fetched = []
+    crawl_unit(SEED_URL, html, max_pages=2, fetcher=lambda url: fetched.append(url) or "<body>Lesson</body>")
+    assert fetched == ["https://school.example/lesson"]
+
+
+def test_n4_report_only_for_navigation_with_nested_groups():
+    html = """<nav><ul><li><a href="/first">First</a><ul><li><a href="/second">Second</a></li></ul></li>
+    </ul></nav>"""
+    snapshot = crawl_unit(SEED_URL, html, fetcher=lambda _: '<nav><a href="/second">Second</a><a href="/first">First</a></nav>')
+    finding = next(f for f in measure_crawl(snapshot) if f["metric_id"] == "N4")
+    assert finding["report_only"] is True
+
+
+def test_model_navigation_reorder_applies_on_the_seed_with_crawl_evidence(monkeypatch):
+    from bs4 import BeautifulSoup
+    from genui import analyze_general, apply_general
+
+    seed = """<h1>Unit</h1><nav data-cid="n"><ul>
+    <li data-cid="first"><a href="#" data-orig-href="https://school.example/first">First</a></li>
+    <li data-cid="second"><a href="#" data-orig-href="https://school.example/second">Second</a></li>
+    </ul></nav>"""
+    peer = '<nav><a href="/second">Second</a><a href="/first">First</a></nav>'
+    snapshot = crawl_unit(SEED_URL, seed, fetcher=lambda _: peer)
+    monkeypatch.setenv("MODEL_MOCK", "1")
+    monkeypatch.setattr("genui.service.crawl_unit", lambda url, html: snapshot)
+
+    result = analyze_general(seed, SEED_URL, crawl=True, judgement=False)
+    rec = next(rec for rec in result["recommendations"] if rec.type == "N4")
+    assert rec.change == {"action": "reorder_navigation", "block_id": "nav-1", "item_ids": ["li-2", "li-1"]}
+    assert rec.evidence_type == "crawl"
+    assert rec.evidence_websites == ["https://school.example"]
+    assert SEED_URL in rec.evidence_pages
+    assert rec.preview_html.index("Second") < rec.preview_html.index("First")
+
+    applied = apply_general(seed, [rec.model_copy(update={"status": "accepted"})])
+    nav = BeautifulSoup(applied["adapted_html"], "html.parser").nav
+    assert [(item["data-cid"], item.a["href"]) for item in nav.find_all("li")] == [("second", "#"), ("first", "#")]
+    assert not any(f["metric_id"] == "N4" for f in measure_crawl(snapshot, seed_html=applied["adapted_html"]))
+
+
+def test_general_http_uses_distinct_render_and_crawl_urls(monkeypatch):
+    from fastapi.testclient import TestClient
+    from main import app
+
+    rendered, crawled = [], []
+    monkeypatch.setenv("MODEL_MOCK", "1")
+    monkeypatch.setattr("accessibility_metrics.rendered.rendered_checks",
+                        lambda url: rendered.append(url) or {"findings": []})
+    monkeypatch.setattr("genui.service.crawl_unit", lambda url, html: crawled.append((url, html)) or _snapshot())
+    local_url = "http://localhost:3000/snapshots/test/index.html"
+    client = TestClient(app)
+    body = {"html": SEED_HTML, "url": local_url, "render": True}
+    assert client.post("/analyze_general", json=body).json()["crawl"]["enabled"] is False
+    assert not crawled
+    response = client.post("/analyze_general", json={**body, "crawl_url": SEED_URL})
+    assert response.status_code == 200
+    assert response.json()["crawl"]["enabled"] is True
+    assert rendered == [local_url, local_url]
+    assert crawled == [(SEED_URL, SEED_HTML)]
 
 
 def test_crawl_recommendations_use_guardrails_and_remeasure_against_crawl_snapshot(monkeypatch):

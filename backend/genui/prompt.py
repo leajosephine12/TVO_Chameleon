@@ -17,6 +17,8 @@ ACTION_SHAPES = {
     "split_paragraph": '{"action":"split_paragraph","parts":["<first part>","<second part>"]}  (parts hold exactly the words of the paragraph, only cut into shorter paragraphs; do not reword)',
     "add_button_label": '{"action":"add_button_label","label":"<what the button does, 40 characters or less>","placement":"after_icon"}',
     "set_link_text": '{"action":"set_link_text","text":"<where the link goes, 40 characters or less>"}',
+    "reorder_navigation": '{"action":"reorder_navigation","item_ids":["<item block_id>", "..."]}  '
+                          '(include every seed item once, ordered using the sampled navigation evidence)',
     "set_button_label": '{"action":"set_button_label","label":"<verb + object, 40 characters or less>"}',
     "set_alt_text": '{"action":"set_alt_text","alt":"<what the image shows, one short sentence>"}',
     "add_section_heading": '{"action":"add_section_heading","heading":"<topic, 40 characters or less>","level":2}',

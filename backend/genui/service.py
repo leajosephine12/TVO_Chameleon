@@ -47,6 +47,7 @@ def analyze_general(
     rendered: dict | None = None,
     *,
     crawl: bool = False,
+    crawl_url: str | None = None,
     **plan_options,
 ) -> dict:
     findings = measure(html, url, uncapped=True)
@@ -55,9 +56,10 @@ def analyze_general(
     crawl_snapshot = None
     crawl_report = {"enabled": False, "pages": [], "websites": [], "metrics": [], "warnings": []}
     if crawl:
-        if not url:
+        seed_url = crawl_url or url
+        if not seed_url:
             raise ValueError("crawl=True requires the analyzed page's absolute URL.")
-        crawl_snapshot = crawl_unit(url, html)
+        crawl_snapshot = crawl_unit(seed_url, html)
         findings.extend(measure_crawl(crawl_snapshot))
         crawl_report = crawl_snapshot.report()
     # Layout fixes are computed, not proposed: they ship even when the model step fails (see computed.py).

@@ -34,7 +34,7 @@ from accessibility_metrics.judgement import TEXT_JUDGEMENT, VISION_JUDGEMENT
 
 from bs4 import BeautifulSoup
 from fastapi import FastAPI, HTTPException
-from pydantic import BaseModel
+from pydantic import BaseModel, HttpUrl
 
 from app import adaptation_engine as dys_engine
 from app.levels.level1_representation import _index_blocks
@@ -87,6 +87,11 @@ class AnalyzeRequest(BaseModel):
     # recommendations come from the general metrics, which it gets from /analyze_general instead.
     rules_only: bool = False
 
+
+class GeneralAnalyzeRequest(AnalyzeRequest):
+    # The public source is separate from the URL used to render a local snapshot.
+    crawl_url: HttpUrl | None = None
+
 class AdaptRequest(BaseModel):
     html: str
     recommendations: list[Recommendation]
@@ -119,7 +124,10 @@ def _page(req: AnalyzeRequest) -> tuple[str, dict | None]:
 
 
 @app.post("/analyze_general")
-def analyze_general_page(req: AnalyzeRequest):
+def analyze_general_page(req: GeneralAnalyzeRequest):
+    crawl_url = req.crawl_url
+    if crawl_url is not None and (crawl_url.username or crawl_url.password):
+        raise HTTPException(status_code=422, detail="Crawl source URLs cannot contain credentials.")
     layout_error = None
     try:
         html, rendered = _page(req)
@@ -129,7 +137,9 @@ def analyze_general_page(req: AnalyzeRequest):
         if not req.html:
             raise HTTPException(status_code=502, detail=f"The page could not be rendered: {e}")
         html, rendered, layout_error = req.html, None, (str(e).splitlines() or [type(e).__name__])[0]
-    return {**analyze_general(html, req.url, rendered), "layout_error": layout_error}
+    result = analyze_general(html, req.url, rendered, crawl=crawl_url is not None,
+                             crawl_url=str(crawl_url) if crawl_url is not None else None)
+    return {**result, "layout_error": layout_error}
 
 
 @app.post("/adapted_general")

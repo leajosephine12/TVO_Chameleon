@@ -102,6 +102,34 @@ function serveLesson(html = LESSON) {
 }
 
 describe('createAnalysisReviewRepository', () => {
+  it('uses the lesson provenance to opt into crawl and reuses the regular Dyslexia check', async () => {
+    const source = 'https://lesson.example/unit';
+    const html = `<html data-captured-from="${source}">${LESSON}</html>`;
+    serveLesson(html);
+    const { analyze, analyzeGeneral, gateway } = backendReturning([]);
+    const repository = createAnalysisReviewRepository(fallback, gateway, samplePage);
+    await repository.loadSession(capturedPage);
+    analyzeGeneral.mockResolvedValueOnce({
+      recommendations: [],
+      modelError: null,
+      layoutError: null,
+      crawl: {
+        enabled: true,
+        pages: [source, 'https://lesson.example/related'],
+        websites: ['https://lesson.example'],
+        metrics: ['N4'],
+        warnings: [],
+      },
+    });
+    const session = await repository.loadSession(capturedPage, { crawl: true });
+
+    const [, localUrl, crawlUrl] = analyzeGeneral.mock.calls[1];
+    expect(localUrl.endsWith(capturedPage.url)).toBe(true);
+    expect(crawlUrl).toBe(source);
+    expect(session.versions[0].crawl?.websites).toEqual(['https://lesson.example']);
+    expect(analyze).toHaveBeenCalledTimes(1);
+  });
+
   it('gives the lesson tabs and puts each suggestion under the tab it is in', async () => {
     serveLesson();
     const { gateway } = backendReturning([ITALIC_IN_ACTION_TAB]);

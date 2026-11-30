@@ -83,6 +83,8 @@ POLICY: dict[str, MetricPolicy] = {
     "J15": MetricPolicy("Unclear reference", "reading", ("replace_text",), 2, "judgement",
                         "Replace 'this', 'it' or 'the above' with what it refers to."),
     # --- navigation ---
+    "N4": MetricPolicy("Navigation order differs across pages", "cognitive", ("reorder_navigation",), 1, "block",
+                       "Reorder existing items to match the observed order across sampled pages. Keep every item."),
     "N8": MetricPolicy("Menu is too large", "cognitive", ("split_list",), 2, "block",
                        f"Cut it into lists under short headings, at most {_t('N8', 'max_links')} links each."),
     # --- layout (CSS only, from the rendered page) ---

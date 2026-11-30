@@ -16,11 +16,14 @@ from urllib.parse import urljoin, urlsplit, urlunsplit
 from bs4 import BeautifulSoup, Tag
 
 from accessibility_metrics.thresholds import finding
+from app.levels.level1_representation import _index_blocks
+from app.model.level3_future.adapted_renderer import block_text, navigation_items
+from app.model.level3_future.adapted_ui_spec import MAX_ITEMS
 
 MAX_CRAWL_PAGES = 6
 CRAWL_TIMEOUT_SECONDS = 5
 MAX_CRAWL_RESPONSE_BYTES = 1_000_000
-# Only these crawl-bucket metrics have a defined measurement or safe action here.
+# Restrict crawl findings to the supported metrics from docs/metrics.pdf.
 CRAWL_METRICS = ("J7", "J8", "N4")
 _SKIP_EXTENSIONS = {
     ".7z", ".avi", ".css", ".csv", ".doc", ".docx", ".gif", ".gz", ".ico", ".jpeg", ".jpg",
@@ -111,7 +114,7 @@ def _label(anchor: Tag) -> str:
 
 
 def _page_links(html: str, page_url: str, seed_url: str) -> list[tuple[str, str]]:
-    links = _page_link_entries(html, page_url, seed_url)
+    links = _page_link_entries(html, page_url, seed_url, prefer_main=True)
     unique: list[tuple[str, str]] = []
     seen: set[str] = set()
     for label, target in links:
@@ -128,14 +131,33 @@ def _resolve_internal(page_url: str, href: str, seed_url: str) -> str | None:
         return None
 
 
-def _page_link_entries(html: str, page_url: str, seed_url: str) -> list[tuple[str, str]]:
+def _link_target(anchor: Tag, page_url: str, seed_url: str) -> str | None:
+    href = anchor.get("href", "").strip()
+    if href == "#":
+        href = anchor.get("data-orig-href", "").strip()
+        if href and _resolve_internal(page_url, href, seed_url) == _canonical_url(page_url):
+            return None  # a frozen in-page control is not a cross-page link
+    if not href or href.startswith("#"):
+        return None
+    return _resolve_internal(page_url, href, seed_url)
+
+
+def _page_link_entries(
+    html: str, page_url: str, seed_url: str, *, prefer_main: bool = False,
+) -> list[tuple[str, str]]:
     soup = BeautifulSoup(html, "html.parser")
     links: list[tuple[str, str]] = []
-    for anchor in soup.find_all("a", href=True):
+    anchors = soup.find_all("a", href=True)
+    if prefer_main:
+        main = soup.select_one("main, [role=main]")
+        if main:
+            content_ids = {id(anchor) for anchor in main.find_all("a", href=True)}
+            anchors.sort(key=lambda anchor: id(anchor) not in content_ids)
+    for anchor in anchors:
         label = _label(anchor)
         if not label:
             continue
-        target = _resolve_internal(page_url, anchor["href"].strip(), seed_url)
+        target = _link_target(anchor, page_url, seed_url)
         if target:
             links.append((label, target))
     return links
@@ -212,7 +234,8 @@ def _fetch_html(url: str) -> str:
         remaining = deadline - time.monotonic()
         if remaining <= 0 or connection.sock is None:
             raise CrawlFetchError("page request exceeded the five-second time limit.")
-        connection.sock.settimeout(remaining)
+        read_socket = connection.sock
+        read_socket.settimeout(remaining)
         response = connection.getresponse()
         if response.status != 200:
             raise CrawlFetchError(f"server returned HTTP {response.status}; redirects are not followed.")
@@ -226,9 +249,8 @@ def _fetch_html(url: str) -> str:
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 raise CrawlFetchError("page request exceeded the five-second time limit.")
-            if connection.sock is None:
-                raise CrawlFetchError("page connection closed before the response was complete.")
-            connection.sock.settimeout(remaining)
+            # HTTPConnection detaches a close-delimited response from its own socket reference.
+            read_socket.settimeout(remaining)
             chunk = response.read1(min(65_536, MAX_CRAWL_RESPONSE_BYTES + 1 - size))
             if not chunk:
                 break
@@ -244,6 +266,8 @@ def _fetch_html(url: str) -> str:
             return body.decode("utf-8", errors="replace")
     except CrawlFetchError:
         raise
+    except ssl.SSLCertVerificationError as exc:
+        raise CrawlFetchError(f"TLS certificate verification failed: {exc.verify_message}.") from exc
     except (OSError, ssl.SSLError, http.client.HTTPException, UnicodeError) as exc:
         raise CrawlFetchError(f"page request failed ({type(exc).__name__}).") from exc
     finally:
@@ -288,17 +312,37 @@ def _page_title(html: str) -> str:
     return _WHITESPACE.sub(" ", title or (heading.get_text(" ", strip=True) if heading else "")).strip()
 
 
-def _nav_order(html: str, page_url: str, seed_url: str) -> tuple[str, ...]:
-    soup = BeautifulSoup(html, "html.parser")
+def _primary_navigation(soup: BeautifulSoup, page_url: str, seed_url: str) -> tuple[Tag | None, tuple[str, ...]]:
     for nav in soup.find_all("nav"):
         order = []
         for anchor in nav.find_all("a", href=True):
-            target = _resolve_internal(page_url, anchor["href"].strip(), seed_url)
+            target = _link_target(anchor, page_url, seed_url)
             if target:
                 order.append(target)
         if order:
-            return tuple(order)
-    return ()
+            return nav, tuple(order)
+    return None, ()
+
+
+def _nav_order(html: str, page_url: str, seed_url: str) -> tuple[str, ...]:
+    return _primary_navigation(BeautifulSoup(html, "html.parser"), page_url, seed_url)[1]
+
+
+def _seed_nav_items(html: str, url: str) -> tuple[str, list[dict]]:
+    soup = BeautifulSoup(html, "html.parser")
+    nav, order = _primary_navigation(soup, url, url)
+    items = navigation_items(nav) if nav else []
+    if not 2 <= len(items) <= MAX_ITEMS or len(order) != len(items) or len({_display_url(url) for url in order}) != len(items):
+        return "page", []
+    ids = {id(tag): block_id for block_id, tag in _index_blocks(soup).items()}
+    entries = []
+    for item in items:
+        anchor = item if item.name == "a" else item.find("a")
+        target = _link_target(anchor, url, url)
+        if not target or not _label(anchor):
+            return "page", []
+        entries.append({"block_id": ids[id(item)], "label": _label(anchor), "target": _display_url(target)})
+    return ids[id(nav)], entries
 
 
 def _order_differs(first: tuple[str, ...], other: tuple[str, ...]) -> bool:
@@ -309,6 +353,8 @@ def _order_differs(first: tuple[str, ...], other: tuple[str, ...]) -> bool:
 def measure_crawl(snapshot: CrawlSnapshot, *, seed_html: str | None = None) -> list[dict]:
     """Measure only the crawl metrics with a defined calculation; unsupported metrics stay excluded."""
     pages = list(snapshot.pages)
+    if len(pages) < 2:
+        return []
     if seed_html is not None:
         pages = [
             CrawledPage(page.url, seed_html) if page.url == snapshot.seed_url else page
@@ -363,7 +409,7 @@ def measure_crawl(snapshot: CrawlSnapshot, *, seed_html: str | None = None) -> l
         source_pages = {entry["page"] for entry in distinct_entries}
         counts = Counter(entry["label"] for entry in distinct_entries)
         most_common = [label for label, count in counts.items() if count == max(counts.values(), default=0)]
-        if len(labels) > 1 and len(source_pages) > 1 and len(most_common) == 1 and label != most_common[0]:
+        if len(labels) > 1 and len(source_pages) > 1:
             details = [
                 {"label": entry["label"], "page": _display_url(entry["page"])}
                 for entry in distinct_entries
@@ -374,6 +420,7 @@ def measure_crawl(snapshot: CrawlSnapshot, *, seed_html: str | None = None) -> l
                 {"target": _display_url(target), "labels": details, "label_count": len(labels)},
                 f"The same destination is called by {len(labels)} different link labels across crawled pages.",
             )
+            f["report_only"] = len(most_common) != 1 or label == most_common[0]
             f["crawl"] = {"pages": sorted({_display_url(url) for url in source_pages}), "websites": snapshot.websites}
             findings.append(f)
 
@@ -383,18 +430,20 @@ def measure_crawl(snapshot: CrawlSnapshot, *, seed_html: str | None = None) -> l
         if _order_differs(seed_page["nav_order"], page["nav_order"])
     ]
     if nav_differences:
+        nav_block, items = _seed_nav_items(pages[0].html, snapshot.seed_url)
         f = finding(
             "N4",
-            "page",
+            nav_block,
             {
                 "pages_compared": len(page_data),
                 "different_pages": [item["url"] for item in nav_differences],
                 "seed_order": [_display_url(url) for url in seed_page["nav_order"]],
                 "other_orders": nav_differences,
+                "items": items,
             },
             f"Navigation order differs from the analyzed page on {len(nav_differences)} of {max(len(page_data) - 1, 0)} sampled pages.",
         )
-        f["report_only"] = True
+        f["report_only"] = not items
         f["crawl"] = {"pages": [_display_url(snapshot.seed_url), *(item["url"] for item in nav_differences)],
                       "websites": snapshot.websites}
         findings.append(f)
@@ -402,16 +451,13 @@ def measure_crawl(snapshot: CrawlSnapshot, *, seed_html: str | None = None) -> l
 
 
 def _seed_anchor_blocks(html: str, page_url: str, seed_url: str) -> list[tuple[str, str, str]]:
-    from app.levels.level1_representation import _index_blocks
-    from app.model.level3_future.adapted_renderer import block_text
-
     soup = BeautifulSoup(html, "html.parser")
     index = _index_blocks(soup)
     ids = {id(tag): block_id for block_id, tag in index.items()}
     anchors = []
     for anchor in soup.find_all("a", href=True):
         label = block_text(anchor)
-        target = _resolve_internal(page_url, anchor["href"].strip(), seed_url)
+        target = _link_target(anchor, page_url, seed_url)
         if label and target and id(anchor) in ids:
             anchors.append((_WHITESPACE.sub(" ", label).strip(), target, ids[id(anchor)]))
     return anchors

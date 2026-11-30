@@ -1,5 +1,5 @@
 import type { AnalysisGateway } from '../application/ports';
-import type { Recommendation } from '../domain/analysis';
+import type { CrawlReport, Recommendation } from '../domain/analysis';
 import { requestJson } from './requestJson';
 
 interface AnalyzeResponse {
@@ -30,15 +30,15 @@ export function createHttpAnalysisGateway(): AnalysisGateway {
       );
       return { recommendations: response.recommendations, modelError: response.model_error };
     },
-    analyzeGeneral: async (html, url) => {
-      const response = await requestJson<AnalyzeResponse & { layout_error: string | null }>(
-        '/backend/analyze_general',
-        postJson({ html, url, render: true }),
-      );
+    analyzeGeneral: async (html, url, crawlUrl) => {
+      const response = await requestJson<
+        AnalyzeResponse & { layout_error: string | null; crawl?: CrawlReport }
+      >('/backend/analyze_general', postJson({ html, url, render: true, crawl_url: crawlUrl }));
       return {
         recommendations: response.recommendations,
         modelError: response.model_error,
         layoutError: response.layout_error,
+        crawl: response.crawl,
       };
     },
     adapt: async (html, recommendations) => {

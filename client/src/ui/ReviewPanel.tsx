@@ -25,6 +25,8 @@ interface Props {
   /** True while this page's analysis is running. `session` still holds the previous page's review then. */
   isLoading: boolean;
   error: string | null;
+  crawlEnabled: boolean;
+  onCrawlChange?: (enabled: boolean) => void;
   onGroupChange: (groupId: string) => void;
   onVersionChange: (versionId: string) => void;
   onSelect: (suggestionId: string | null) => void;
@@ -40,6 +42,8 @@ export function ReviewPanel({
   activeGroupId,
   isLoading,
   error,
+  crawlEnabled,
+  onCrawlChange,
   onGroupChange,
   onVersionChange,
   onSelect,
@@ -106,6 +110,16 @@ export function ReviewPanel({
             </button>
           ))}
         </div>
+        {onCrawlChange && (
+          <label className="version-note">
+            <input
+              type="checkbox"
+              checked={crawlEnabled}
+              onChange={(event) => onCrawlChange(event.currentTarget.checked)}
+            />{' '}
+            Check related pages for General suggestions
+          </label>
+        )}
         {/* While a page loads or has no suggestions, the message in the list says so; a 0 of 0 bar adds nothing. */}
         {allSuggestions.length > 0 && (
           <div className="review-progress">
@@ -133,6 +147,23 @@ export function ReviewPanel({
       </div>
       <div className="review-scroll" id="version-panel" role="tabpanel" aria-labelledby={`tab-${version.id}`}>
         <p className="version-note">{version.note}</p>
+        {!isLoading && version.crawl && (
+          <details className="version-note">
+            <summary>Crawl evidence · {version.crawl.pages.length} sampled pages</summary>
+            <p>Websites used · {version.crawl.websites.join(', ')}</p>
+            {version.crawl.pages.length < 2 && <p>No related page could be sampled.</p>}
+            <ul>
+              {version.crawl.pages.map((page) => (
+                <li key={page}>{page}</li>
+              ))}
+            </ul>
+            {version.crawl.warnings.map(({ url, reason }, index) => (
+              <p key={index}>
+                {url} · {reason}
+              </p>
+            ))}
+          </details>
+        )}
         {error && (
           <p className="error" role="alert">
             {error}

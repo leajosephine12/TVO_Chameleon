@@ -40,7 +40,9 @@ from .schemas import Proposal, RewriteText
 _SEVERITY_RANK = {"high": 0, "medium": 1, "low": 2}
 _CSS_METRICS = {m for m, p in POLICY.items() if p.actions == ("set_style",)}
 # Counts that must not go up after any change (formula scores are compared per block instead).
-_REGRESSION_METRICS = ("T3", "T4", "S1", "S2", "S3", "S5", "T8", "J5", "J7", "J8", "J11", "J12", "J14", "N8", "M1")
+_REGRESSION_METRICS = (
+    "T3", "T4", "S1", "S2", "S3", "S5", "T8", "J5", "J7", "J8", "J11", "J12", "J14", "N4", "N8", "M1",
+)
 _GENERIC_HEADINGS = {"introduction", "more", "overview", "section", "heading", "untitled", "part 1", "part 2"}
 _ALT_PREFIXES = ("image of", "picture of", "photo of", "graphic of", "icon of")
 _WORD = re.compile(r"[a-z0-9]+")
@@ -283,6 +285,10 @@ def rationale_numbers(p: Proposal, ctx: Context, change) -> list[str]:
 # ---------- 10-12 apply it, then measure again ----------
 
 def _count(findings: list[dict], metric: str) -> int:
+    if metric == "N4":
+        return sum(len(f["measured"]["different_pages"]) for f in findings if f["metric_id"] == metric)
+    if metric == "J8":
+        return sum(1 for f in findings if f["metric_id"] == metric and not f.get("report_only"))
     return sum(1 for f in findings if f["metric_id"] == metric)
 
 

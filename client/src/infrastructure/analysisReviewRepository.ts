@@ -1,5 +1,5 @@
 import type { AnalysisGateway, ReviewRepository } from '../application/ports';
-import type { Recommendation } from '../domain/analysis';
+import type { CrawlReport, Recommendation } from '../domain/analysis';
 import { standardLessonTabs, type ReviewedPage, type ReviewVersion, type Suggestion } from '../domain/review';
 import { indexBlocks, normalizeHtml, readLessonTabs } from './pageBlocks';
 import {
@@ -34,6 +34,7 @@ const DYSLEXIA_VERSION_ID = 'dyslexia';
 interface Found {
   suggestions: Suggestion[];
   note: string;
+  crawl?: CrawlReport;
   /** True when the analysis could not be run at all, so the next visit to the page should try again. */
   failed?: boolean;
 }
@@ -82,10 +83,21 @@ const fetchText = async (url: string): Promise<string> => {
  * The capture tool copies embedded lessons next to the page, and the lesson is what the backend should read.
  */
 export function findLessonFrame(pageHtml: string): string | null {
-  const frame = new DOMParser()
-    .parseFromString(pageHtml, 'text/html')
-    .querySelector('iframe[src^="frames/"]');
-  return frame?.getAttribute('src') ?? null;
+  const frame = new DOMParser().parseFromString(pageHtml, 'text/html').querySelector('iframe#la_iframe');
+  const src = frame?.getAttribute('src');
+  return src && /^frames\/f\d+\.html$/.test(src) ? src : null;
+}
+
+function originalPageUrl(html: string, fallback?: string): string | undefined {
+  const document = new DOMParser().parseFromString(html, 'text/html');
+  const source = document.documentElement.getAttribute('data-captured-from') || fallback;
+  if (!source) return undefined;
+  try {
+    const url = new URL(source);
+    if (['http:', 'https:'].includes(url.protocol) && !url.username && !url.password) return url.href;
+  } catch {
+    // Older captures may lack a valid source URL.
+  }
 }
 
 /**
@@ -116,17 +128,34 @@ export function createAnalysisReviewRepository(
     return { suggestions: placed(suggestions, recommendations, placement), note: '' };
   }
 
-  async function generalSuggestions(html: string, htmlUrl: string, placement: Placement): Promise<Found> {
+  async function generalSuggestions(
+    html: string,
+    htmlUrl: string,
+    placement: Placement,
+    crawl: boolean,
+    crawlUrl?: string,
+  ): Promise<Found> {
     const absoluteUrl = new URL(htmlUrl, window.location.origin).href;
-    const { recommendations, modelError, layoutError } = await analysis.analyzeGeneral(html, absoluteUrl);
+    const {
+      recommendations,
+      modelError,
+      layoutError,
+      crawl: crawlReport,
+    } = await analysis.analyzeGeneral(html, absoluteUrl, crawlUrl);
 
     const suggestions = suggestionsFromGeneralRecommendations(recommendations, indexBlocks(html));
     if (modelError) console.warn(`Language model step failed: ${modelError}`);
     if (layoutError) console.warn(`Layout check could not open the page: ${layoutError}`);
-    const notes = [modelError && MODEL_UNAVAILABLE_NOTE, layoutError && LAYOUT_UNCHECKED_NOTE];
+    const notes = [
+      modelError && MODEL_UNAVAILABLE_NOTE,
+      layoutError && LAYOUT_UNCHECKED_NOTE,
+      crawl && !crawlUrl && 'Related pages could not be checked because this Capture has no source URL.',
+    ];
     return {
       suggestions: placed(suggestions, recommendations, placement, `${GENERAL_VERSION_ID}-`),
       note: notes.filter(Boolean).join(' '),
+      crawl: crawlReport?.enabled ? crawlReport : undefined,
+      failed: crawlReport?.enabled && crawlReport.pages.length < 2 && crawlReport.warnings.length > 0,
     };
   }
 
@@ -148,17 +177,20 @@ export function createAnalysisReviewRepository(
   }
 
   /** Runs both analyses on the same HTML. One failing leaves the other version's suggestions in place. */
-  async function analysePage(page: ReviewedPage) {
+  async function analysePage(page: ReviewedPage, crawl: boolean) {
     const pageHtml = await fetchText(page.url);
     const targetFrame = findLessonFrame(pageHtml);
     const htmlUrl = targetFrame ? folderOf(page.url) + targetFrame : page.url;
     // Both the backend and indexBlocks count tags in this exact string, so their block ids always agree.
     const html = normalizeHtml(targetFrame ? await fetchText(htmlUrl) : pageHtml);
+    const crawlUrl = crawl ? originalPageUrl(html, page.sourceUrl) : undefined;
 
     const lessonTabs = standardLessonTabs(readLessonTabs(html));
     const placement = { pageUrl: page.url, knownTabIds: new Set(lessonTabs.map((tab) => tab.id)) };
     const [general, dyslexia] = await Promise.all([
-      once(`${page.url}#${GENERAL_VERSION_ID}`, () => generalSuggestions(html, htmlUrl, placement)),
+      once(`${page.url}#${GENERAL_VERSION_ID}${crawl ? '#crawl' : ''}`, () =>
+        generalSuggestions(html, htmlUrl, placement, crawl, crawlUrl),
+      ),
       once(`${page.url}#${DYSLEXIA_VERSION_ID}`, () => dyslexiaSuggestions(html, placement)),
     ]);
     return {
@@ -172,12 +204,17 @@ export function createAnalysisReviewRepository(
   const withAnalysis = (versions: ReviewVersion[], found: Record<string, Found>) =>
     versions.map((v) =>
       found[v.id]
-        ? { ...v, suggestions: found[v.id].suggestions, note: `${v.note} ${found[v.id].note}`.trim() }
+        ? {
+            ...v,
+            suggestions: found[v.id].suggestions,
+            note: `${v.note} ${found[v.id].note}`.trim(),
+            crawl: found[v.id].crawl,
+          }
         : v,
     );
 
   return {
-    loadSession: async (page) => {
+    loadSession: async (page, { crawl = false } = {}) => {
       const base = await fallback.loadSession(page);
       if (page.url === samplePage.url) return base;
 
@@ -186,7 +223,7 @@ export function createAnalysisReviewRepository(
         suggestions: [],
       }));
       try {
-        const { targetFrame, lessonTabs, found } = await analysePage(page);
+        const { targetFrame, lessonTabs, found } = await analysePage(page, crawl);
         return { ...base, targetFrame, lessonTabs, versions: withAnalysis(blankVersions, found) };
       } catch (error) {
         // Without the captured page there is nothing to analyse, so say what is missing instead of failing.

@@ -40,6 +40,7 @@ export function SuggestionDetail({ suggestion, status, onDecide, onPrevious, onN
       </div>
 
       <div className="chips">
+        {suggestion.crawlEvidence && <span className="chip">Crawl evidence</span>}
         <span className="chip">
           <i className={`dot dot-${suggestion.category}`} aria-hidden="true" />
           {CATEGORY_LABEL[suggestion.category]}

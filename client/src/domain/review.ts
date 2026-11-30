@@ -1,3 +1,5 @@
+import type { CrawlReport } from './analysis';
+
 /** Review rules. No React, DOM or storage here, so this layer can be reused and tested on its own. */
 
 export type ReviewStatus = 'open' | 'approved' | 'rejected';
@@ -29,6 +31,7 @@ export interface Suggestion {
   wcagCheck: WcagCheck | null;
   /** Where the finding comes from, such as a tool or a guideline. */
   evidence?: string;
+  crawlEvidence?: { websites: string[]; pages: string[] };
   whatWouldChange: string;
   before: string;
   after: string;
@@ -64,11 +67,13 @@ export interface ReviewVersion {
   /** Visitors of this version also get what was approved for this other version. */
   builtOnVersionId?: string;
   suggestions: Suggestion[];
+  crawl?: CrawlReport;
 }
 
 export interface ReviewedPage {
   label: string;
   url: string;
+  sourceUrl?: string;
 }
 
 export type Decisions = Record<string, ReviewStatus>;
