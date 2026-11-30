@@ -52,6 +52,19 @@ export function SuggestionDetail({ suggestion, status, onDecide, onPrevious, onN
         )}
       </div>
       {suggestion.evidence && <p className="evidence">Source: {suggestion.evidence}</p>}
+      {suggestion.crawlEvidence && (
+        <details className="evidence">
+          <summary>Related page sources</summary>
+          <ul>
+            {(suggestion.crawlEvidence.pages.length
+              ? suggestion.crawlEvidence.pages
+              : suggestion.crawlEvidence.websites
+            ).map((source) => (
+              <li key={source}>{source}</li>
+            ))}
+          </ul>
+        </details>
+      )}
 
       <div className="decision">
         <button

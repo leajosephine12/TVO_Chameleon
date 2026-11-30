@@ -140,6 +140,9 @@ function toSuggestion(rec: Recommendation, patch: Patch, block: PageBlock | unde
     priority: rec.severity as Priority,
     wcagCheck: null,
     evidence: rec.evidence,
+    ...(rec.evidence_type === 'crawl' && {
+      crawlEvidence: { websites: rec.evidence_websites ?? [], pages: rec.evidence_pages ?? [] },
+    }),
     whatWouldChange: describeChange(rec, patch),
     before: rec.original,
     after: rec.suggestion || '(removed)',

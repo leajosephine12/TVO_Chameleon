@@ -20,7 +20,11 @@ export interface CaptureJob {
 const withoutSiteName = (title: string): string => title.replace(/\s*\|\s*TVO Learn$/, '');
 
 export function pageFromCapture(capture: PageCapture): ReviewedPage {
-  return { label: withoutSiteName(capture.title) || capture.sourceUrl, url: capture.pageUrl };
+  return {
+    label: withoutSiteName(capture.title) || capture.sourceUrl,
+    url: capture.pageUrl,
+    sourceUrl: capture.sourceUrl,
+  };
 }
 
 /**

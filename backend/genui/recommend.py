@@ -66,6 +66,10 @@ def before_after(p: Proposal, change, ctx: Context) -> tuple[str, str]:
     if a == "split_list":
         items = ctx.blocks.get(p.block_id, {}).get("items", [])
         return "; ".join(i["text"] for i in items), "\n".join(f"{g.label} ({len(g.item_ids)} items)" for g in change.groups)
+    if a == "reorder_navigation":
+        items = (_finding_for(p, ctx) or {}).get("measured", {}).get("items", [])
+        labels = {item["block_id"]: item["label"] for item in items}
+        return " → ".join(labels.values()), " → ".join(labels[item] for item in change.item_ids)
     if a == "explain_term":
         return change.term, f"{change.term}: {change.explanation}"
     if a == "stop_autoplay":
@@ -75,10 +79,14 @@ def before_after(p: Proposal, change, ctx: Context) -> tuple[str, str]:
 
 def to_recommendation(number: int, p: Proposal, change, ctx: Context, html: str | None, css: str | None) -> A11yRecommendation:
     original, suggestion = before_after(p, change, ctx)
+    found = _finding_for(p, ctx)
+    crawl = (found or {}).get("crawl", {})
     policy = POLICY[p.metric_id]
     return A11yRecommendation(
         id=f"r{number}", block_id=p.block_id, type=p.metric_id, original=original, suggestion=suggestion,
         rationale=p.rationale, evidence=evidence(p, ctx), severity=p.severity, status="pending",
         title=policy.title, category=policy.category, change=change.model_dump(mode="json"),
         preview_html=html, preview_css=css,
+        evidence_type="crawl" if crawl else "page", evidence_websites=crawl.get("websites", []),
+        evidence_pages=crawl.get("pages", []),
     )

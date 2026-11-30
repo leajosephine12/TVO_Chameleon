@@ -1,11 +1,11 @@
 import type { Adaptation, Analysis, GeneralAnalysis, Recommendation } from '../domain/analysis';
 import type { CaptureJob, PageCapture } from '../domain/capture';
-import type { ReviewedPage, ReviewSession, ReviewStatus } from '../domain/review';
+import type { Decisions, ReviewedPage, ReviewSession } from '../domain/review';
 
 /** What the app needs from a data source. A server-backed version implements this same interface. */
 export interface ReviewRepository {
-  loadSession(page: ReviewedPage): Promise<ReviewSession>;
-  saveDecision(suggestionId: string, status: ReviewStatus): Promise<void>;
+  loadSession(page: ReviewedPage, options?: { forceAnalysis?: boolean }): Promise<ReviewSession>;
+  saveDecisions(decisions: Decisions): Promise<void>;
 }
 
 /** What the app needs from the capture tool. */
@@ -21,5 +21,6 @@ export interface AnalysisGateway {
   analyze(html: string): Promise<Analysis>;
   /** General accessibility. `url` is where the backend can open the same page to measure its layout. */
   analyzeGeneral(html: string, url: string): Promise<GeneralAnalysis>;
+  analyzeCrawl(html: string, sourceUrl: string): Promise<GeneralAnalysis>;
   adapt(html: string, recommendations: Recommendation[]): Promise<Adaptation>;
 }

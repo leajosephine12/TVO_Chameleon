@@ -1,7 +1,7 @@
 # Metrics → implementation map
 
 Source: `docs/metrics.pdf` (TVO Chameleon Metrics — Beyond WCAG 2.0 AA).
-Written as the design. What is implemented today is under "Status and next steps" at the end.
+The crawl implementation status is in Bucket 3. Other implementation details are under "Status and next steps".
 
 ## The split
 
@@ -13,8 +13,9 @@ model prompt instead.
    MCP tools. These findings are *facts* the model receives as input.
 2. **CODE+NLP** — deterministic but needs a local NLP model (spaCy parser,
    sentence embeddings). Still no LLM judgement; add after bucket 1 works.
-3. **CRAWL** — needs multiple pages of the unit. Needs a `crawl_unit(urls)`
-   tool later; out of scope for the single-page pipeline.
+3. **CRAWL** — needs multiple pages of the unit. The GenUI library has an
+   bounded same-origin crawl for J6–J8, J13, N4, N5 and N9.
+   Semantic or underspecified metrics stay deferred; see `backend/genui/README.md`.
 4. **MODEL** — real judgement. These are *not* coded. They become
    instructions in the backend's model-call prompts ("check whether each
    heading matches its section content"), optionally with code-extracted
@@ -117,12 +118,28 @@ screenshot, computed styles, and axe injection.
 These bolt onto `analyze_text`/`structure_checks` behind the same finding
 format; a small local embedding model keeps them deterministic and cheap.
 
-## Bucket 3 — CRAWL (needs multi-page tool, later)
+## Bucket 3 — CRAWL
 
-J6 (link text vs destination), J7 (same label, different targets), J8
-(different labels, same target), J13 (inconsistent terminology), N4
-(consistent nav order), N5 (consistent help position), N9 (click depth,
-report-only).
+`backend/genui/crawl.py` starts with the analyzed page and samples up to five
+unique, same-origin HTML pages, breadth-first over their links. The page selection is
+bounded; crawled pages inform recommendations but are never modified.
+
+| ID | Status | Measurement / action |
+|---|---|---|
+| J7 | Implemented | Exact repeated link label with multiple destinations; the model may propose a typed `set_link_text` change on the analyzed page. |
+| J8 | Implemented | Report inconsistent labels for a shared destination. The model may propose `set_link_text` when the seed differs from the unique most-common label. Other inconsistencies are report-only. |
+| N4 | Implemented for flat navigation | Compare the DOM order of shared links in the first comparable navigation landmark. The model may propose `reorder_navigation` when the seed navigation is flat. Complex markup remains report-only. |
+| J6 | Implemented, calibration pending | Compare the link label to the sampled destination title or H1 using binary word-vector cosine similarity. A proposal can use a short observed heading. |
+| J13 | Implemented with a glossary | Compare explicit glossary aliases in seed prose with the canonical term found on related pages. |
+| N5 | Implemented for flat navigation | Compare the help link's semantic landmark and ordinal. Move only the help item within the same flat landmark when sampled peers agree. Other differences are report-only. |
+| N9 | Report-only | Count top-level navigation items and report observed click depth from the Capture source through sampled links. |
+
+The review UI automatically requests missing crawl results for Captures with a source URL.
+The API uses `crawl_url` and `crawl_only: true` for an incremental check. Library callers can
+use `analyze_general(..., crawl=True)`. It stays on the same scheme/host/port,
+is capped at six pages including the seed, and uses bounded HTML-only
+requests. Crawl findings retain the metric source, sampled page URLs and website
+origins. Recommendations are marked as crawl evidence and can change only the seed.
 
 ## Bucket 4 — MODEL judgement (prompt instructions, never coded)
 
@@ -155,8 +172,9 @@ Of the 57 metrics in this map:
 | Measured by code, fix shown in the General tab | 19 | T1 T2 T3 T4 T7 T8, S1 S2 S3 S5, J5 J11 J12 J14, N8, L1 L2 L3, M1 |
 | Judged by the model, shown in the General tab | 4 | T9 S4 S6 J15 |
 | Measured, but no suggestion appears | 11 | T6, N1 N2 N3 N6 N7, L4 L6 L11 L12, M2 |
+| Measured when crawl is enabled | 7 | J6 J7 J8 J13 N4 N5 N9 |
 | Defined for the vision model, not used by the app | 3 | J10 N11 L5 |
-| Not implemented | 20 | L7 L8 L9 L10 (bucket 1, deferred); T5 S7 J1 J2 J3 J4 J9 (bucket 2); J6 J7 J8 J13 N4 N5 N9 (bucket 3); T10 N10 (bucket 4) |
+| Not implemented | 13 | L7 L8 L9 L10 (bucket 1, deferred); T5 S7 J1 J2 J3 J4 J9 (bucket 2); T10 N10 (bucket 4) |
 
 Partly done: L2 does not measure paragraph spacing, L12 does not count colours, S5 finds a list item
 with several sentences but has no fix, N8 finds menu depth but has no fix, and J12 and J14 only have
@@ -167,7 +185,7 @@ selector instead of a block id, and an L12 change targets `page`, which the `quo
 rejects and the client has no block for.
 
 L1, L2 and L3 are fixed by code (`backend/genui/computed.py`). The other fixes are written by the
-model, so they need a real model: the `MODEL_MOCK=1` stand-in only splits sentences.
+model. The `MODEL_MOCK=1` stand-in covers fixed test cases.
 
 ### Plan, in order of cost against what a reviewer gets
 
@@ -184,8 +202,8 @@ model, so they need a real model: the `MODEL_MOCK=1` stand-in only splits senten
    L12 are a few lines of measuring in `rendered.py`. Leave L7 to L10 until a reviewer asks.
 5. **Bucket 2: T5, S7, J1 to J4, J9 (large).** Before adding spaCy and an embedding model, try them
    as model judgement checks. If that is good enough, the dependencies are never needed.
-6. **Bucket 3: J6 to J8, J13, N4, N5, N9 (largest).** Needs a crawler over a whole unit, and the app
-   reviews one lesson at a time. Its own ticket (issue #17).
+6. **Bucket 3: J6 to J8, J13, N4, N5, N9.** The bounded crawler is implemented. Full-unit coverage would
+   require explicit unit boundaries and a larger sampling strategy. See issue #17.
 
 Left out on purpose: T10 (T1 and T2 already cover it per paragraph) and N10 (a captured page has no
 working search).

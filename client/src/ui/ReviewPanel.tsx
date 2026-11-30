@@ -9,6 +9,7 @@ import {
   type ReviewVersion,
   type SuggestionGroup,
 } from '../domain/review';
+import { BulkReviewButton } from './BulkReviewButton';
 import { capitalize } from './labels';
 import { SuggestionDetail } from './SuggestionDetail';
 import { SuggestionList } from './SuggestionList';
@@ -22,13 +23,14 @@ interface Props {
   /** The lesson tabs (and whole page) the suggestions are split into. Empty when there is nothing to split. */
   groups: SuggestionGroup[];
   activeGroupId: string;
-  /** True while this page's analysis is running. `session` still holds the previous page's review then. */
+  /** True while loading or rechecking. `session` still holds the last review then. */
   isLoading: boolean;
   error: string | null;
+  onRecheck?: () => void;
   onGroupChange: (groupId: string) => void;
   onVersionChange: (versionId: string) => void;
   onSelect: (suggestionId: string | null) => void;
-  onDecide: (suggestionId: string, status: ReviewStatus) => void;
+  onDecide: (suggestionIds: string[], status: ReviewStatus) => void;
   onSeeVisitorView: () => void;
 }
 
@@ -40,6 +42,7 @@ export function ReviewPanel({
   activeGroupId,
   isLoading,
   error,
+  onRecheck,
   onGroupChange,
   onVersionChange,
   onSelect,
@@ -106,6 +109,20 @@ export function ReviewPanel({
             </button>
           ))}
         </div>
+        {onRecheck && (
+          <div className="review-actions">
+            <BulkReviewButton
+              key={version.id}
+              version={version}
+              decisions={decisions}
+              isLoading={isLoading}
+              onDecide={onDecide}
+            />
+            <button type="button" className="recheck-button" onClick={onRecheck} disabled={isLoading}>
+              {isLoading ? 'Checking…' : 'Recheck page'}
+            </button>
+          </div>
+        )}
         {/* While a page loads or has no suggestions, the message in the list says so; a 0 of 0 bar adds nothing. */}
         {allSuggestions.length > 0 && (
           <div className="review-progress">
@@ -132,7 +149,7 @@ export function ReviewPanel({
         )}
       </div>
       <div className="review-scroll" id="version-panel" role="tabpanel" aria-labelledby={`tab-${version.id}`}>
-        <p className="version-note">{version.note}</p>
+        {!isLoading && <p className="version-note">{version.note}</p>}
         {error && (
           <p className="error" role="alert">
             {error}
@@ -174,12 +191,52 @@ export function ReviewPanel({
               <SuggestionDetail
                 suggestion={suggestion}
                 status={statusOf(decisions, suggestion.id)}
-                onDecide={(status) => onDecide(suggestion.id, status)}
+                onDecide={(status) => onDecide([suggestion.id], status)}
                 onPrevious={() => step(-1)}
                 onNext={() => step(1)}
               />
             )}
           />
+        )}
+        {!isLoading && version.crawl && (
+          <details className="version-note">
+            <summary>Related-page observations</summary>
+            {version.crawl.warnings.map(({ url, reason }, index) => (
+              <p key={index}>
+                {reason} · {url}
+              </p>
+            ))}
+            {version.crawl.report_findings?.map(({ metric_id, detail, pages }, index) => (
+              <details key={index}>
+                <summary>
+                  {metric_id} · {detail}
+                </summary>
+                <ul>
+                  {pages.map((page) => (
+                    <li key={page}>{page}</li>
+                  ))}
+                </ul>
+              </details>
+            ))}
+            {version.crawl.navigation && (
+              <details>
+                <summary>N9 · Observed navigation</summary>
+                <p>Entry page · {version.crawl.navigation.entry_page}</p>
+                <ul>
+                  {version.crawl.navigation.routes.map(
+                    ({ page, click_depth, path, top_level_items }, index) => (
+                      <li key={index}>
+                        {page} ·{' '}
+                        {click_depth === null ? 'No path found in the sample' : `${click_depth} click(s)`}
+                        {top_level_items !== null && ` · ${top_level_items} top-level item(s)`}
+                        {path.length > 1 && <div>{path.join(' → ')}</div>}
+                      </li>
+                    ),
+                  )}
+                </ul>
+              </details>
+            )}
+          </details>
         )}
       </div>
       <footer className="review-footer">

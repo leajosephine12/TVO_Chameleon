@@ -17,6 +17,8 @@ ACTION_SHAPES = {
     "split_paragraph": '{"action":"split_paragraph","parts":["<first part>","<second part>"]}  (parts hold exactly the words of the paragraph, only cut into shorter paragraphs; do not reword)',
     "add_button_label": '{"action":"add_button_label","label":"<what the button does, 40 characters or less>","placement":"after_icon"}',
     "set_link_text": '{"action":"set_link_text","text":"<where the link goes, 40 characters or less>"}',
+    "reorder_navigation": '{"action":"reorder_navigation","item_ids":["<item block_id>", "..."]}  '
+                          '(include every seed item once, ordered using the sampled navigation evidence)',
     "set_button_label": '{"action":"set_button_label","label":"<verb + object, 40 characters or less>"}',
     "set_alt_text": '{"action":"set_alt_text","alt":"<what the image shows, one short sentence>"}',
     "add_section_heading": '{"action":"add_section_heading","heading":"<topic, 40 characters or less>","level":2}',
@@ -48,7 +50,8 @@ Rules you must always follow:
 4. Copy 'original' exactly from the block text. Use only the block_ids you are given.
 5. Propose a change only for a finding or judgement check you were given. If you cannot fix something safely, leave it out.
 6. "metric_id" is only the id in square brackets, for example "T3". "block_id" is only a block_id from the data, for example "p-2".
-7. Reply with ONLY one JSON object: {"proposals": [ ... ]}. No explanations, no markdown. Write compact JSON.
+7. For crawl findings, crawled pages are read-only evidence. Change only the given block on the analyzed page; do not claim to change other pages.
+8. Reply with ONLY one JSON object: {"proposals": [ ... ]}. No explanations, no markdown. Write compact JSON.
 
 Example of the reply FORMAT only (your content must come from the page data, not from this example):
 {"proposals":[{"metric_id":"J5","block_id":"a-3","rationale":"Link text says nothing.","severity":"medium","change":{"action":"set_link_text","text":"Read the budget guide"}}]}"""

@@ -106,7 +106,7 @@ The fix keeps the two audiences apart from the backend to the tab:
 
 | | Dyslexia version | General accessibility version |
 |---|---|---|
-| Analyse | `POST /analyze {html, rules_only: true}` | `POST /analyze_general {html, url, render: true}` |
+| Analyse | `POST /analyze {html, rules_only: true}` | `POST /analyze_general {html, url, render: true}`, plus a cached `{html, crawl_url, crawl_only: true}` check |
 | Apply | `POST /adapted` | `POST /adapted_general` |
 | What it holds | dyslexia guideline rules (font, spacing, colour, columns, italics) | general metrics: typed page changes from the model, plus layout fixes computed in code |
 | Client mapper | `suggestionsFromRecommendations` | `suggestionsFromGeneralRecommendations` |
@@ -138,7 +138,10 @@ The fix keeps the two audiences apart from the backend to the tab:
 
 - Rendered metrics deferred: L7 style variance, L8 density, L9/L10 fold checks,
   and the paragraph-spacing half of L2.
-- Bucket 2 (spaCy/embeddings) and bucket 3 (multi-page crawl) of the metrics map.
+- Bucket 2 (spaCy/embeddings) remains deferred. The GenUI crawl covers the
+  seven Tier E metrics using a bounded sample. J6 still needs calibration, J13
+  depends on glossary coverage, and N9 reports observations without a pass/fail
+  result (see `backend/genui/README.md`).
 - Applying a model text edit replaces the block's text wholesale (drops inline
   tags inside the block).
 - Levels beyond 1 are not implemented.

@@ -8,7 +8,8 @@ from typing import Annotated, Literal, Union, get_args
 
 from app.model.level3_future.adapted_ui_spec import (
     AddButtonLabel, AddHeadingBefore, AddSectionHeading, ExplainTerm, GroupMenuItems, PlainText, SetAltText,
-    SetButtonLabel, SetLinkText, SetStyle, SplitIntoSteps, SplitList, SplitParagraph, StopAutoplay, TextToList,
+    ReorderNavigation, SetButtonLabel, SetLinkText, SetStyle, SplitIntoSteps, SplitList, SplitParagraph,
+    StopAutoplay, TextToList,
 )
 from app.schemas import Recommendation
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
@@ -27,7 +28,8 @@ class RewriteText(BaseModel):
 ModelChange = Annotated[
     Union[
         RewriteText, SetStyle, TextToList, SplitIntoSteps, AddButtonLabel, GroupMenuItems, SetLinkText,
-        SetButtonLabel, SetAltText, AddSectionHeading, SplitParagraph, ExplainTerm, AddHeadingBefore, StopAutoplay, SplitList,
+        SetButtonLabel, SetAltText, AddSectionHeading, SplitParagraph, ExplainTerm, AddHeadingBefore, StopAutoplay,
+        SplitList, ReorderNavigation,
     ],
     Field(discriminator="action"),
 ]
@@ -58,3 +60,6 @@ class A11yRecommendation(Recommendation):
     change: dict | None = Field(default=None, description="The typed page change (a GenUI spec change)")
     preview_html: str | None = Field(default=None, description="What replaces the block on the page, built by the renderer")
     preview_css: str | None = Field(default=None, description="CSS declarations for a set_style change")
+    evidence_type: Literal["page", "crawl"] = "page"
+    evidence_websites: list[str] = Field(default_factory=list)
+    evidence_pages: list[str] = Field(default_factory=list)
