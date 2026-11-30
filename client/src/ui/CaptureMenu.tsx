@@ -164,8 +164,8 @@ export function CaptureMenu({
             </button>
           </form>
           {!serverReachable && (
-            <p className="capture-note">
-              The capture server is not running, so only the sample page is available.
+            <p className="capture-note" role="status">
+              Waiting for the capture server to reconnect.
             </p>
           )}
           <CaptureProgressView

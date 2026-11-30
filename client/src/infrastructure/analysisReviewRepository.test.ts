@@ -65,7 +65,7 @@ const fallback: ReviewRepository = {
     ],
     decisions: {},
   }),
-  saveDecision: async () => undefined,
+  saveDecisions: async () => undefined,
 };
 
 function backendReturning(...results: Array<Recommendation[] | Error>) {
@@ -89,6 +89,7 @@ function backendReturning(...results: Array<Recommendation[] | Error>) {
 
 // The repository logs the technical reason for a missing analysis; keep that out of the test output.
 beforeEach(() => {
+  localStorage.clear();
   vi.spyOn(console, 'warn').mockImplementation(() => undefined);
 });
 
@@ -158,6 +159,61 @@ describe('createAnalysisReviewRepository', () => {
     expect(again.versions.find((v) => v.id === 'dyslexia')?.suggestions).toHaveLength(1);
   });
 
+  it('restores both versions after switching captures and reloading the app', async () => {
+    serveLesson();
+    const otherPage = { ...capturedPage, url: '/snapshots/y/frames/f0.html' };
+    const { analyze, analyzeGeneral, gateway } = backendReturning([ITALIC_IN_ACTION_TAB], []);
+    const repository = createAnalysisReviewRepository(fallback, gateway, samplePage);
+
+    const first = await repository.loadSession(capturedPage);
+    const other = await repository.loadSession(otherPage);
+    expect(other.versions.find((v) => v.id === 'dyslexia')?.suggestions).toEqual([]);
+    expect(await repository.loadSession(capturedPage)).toEqual(first);
+
+    const reopened = createAnalysisReviewRepository(fallback, gateway, samplePage);
+    expect(await reopened.loadSession(capturedPage)).toEqual(first);
+    expect(await reopened.loadSession(otherPage)).toEqual(other);
+    expect(analyze).toHaveBeenCalledTimes(2);
+    expect(analyzeGeneral).toHaveBeenCalledTimes(2);
+  });
+
+  it('rechecks both versions despite saved results and keeps the new results after a reload', async () => {
+    serveLesson();
+    const { analyze, analyzeGeneral, gateway } = backendReturning([ITALIC_IN_ACTION_TAB], []);
+    const first = await createAnalysisReviewRepository(fallback, gateway, samplePage).loadSession(
+      capturedPage,
+    );
+    expect(first.versions.map((version) => version.suggestions.length)).toEqual([1, 1]);
+
+    analyzeGeneral.mockResolvedValueOnce({ recommendations: [], modelError: null, layoutError: null });
+    const repository = createAnalysisReviewRepository(fallback, gateway, samplePage);
+    const checked = await repository.loadSession(capturedPage, { forceAnalysis: true });
+    expect(checked.versions.map((version) => version.suggestions.length)).toEqual([0, 0]);
+    expect(
+      await createAnalysisReviewRepository(fallback, gateway, samplePage).loadSession(capturedPage),
+    ).toEqual(checked);
+    expect(analyze).toHaveBeenCalledTimes(2);
+    expect(analyzeGeneral).toHaveBeenCalledTimes(2);
+  });
+
+  it('can recheck the same capture repeatedly after layout failures', async () => {
+    serveLesson();
+    const { analyze, analyzeGeneral, gateway } = backendReturning();
+    const unavailableLayout = { recommendations: [], modelError: null, layoutError: 'Temporary error' };
+    analyzeGeneral.mockResolvedValueOnce(unavailableLayout).mockResolvedValueOnce(unavailableLayout);
+    const repository = createAnalysisReviewRepository(fallback, gateway, samplePage);
+
+    const first = await repository.loadSession(capturedPage);
+    const retry = await repository.loadSession(capturedPage, { forceAnalysis: true });
+    const recovered = await repository.loadSession(capturedPage, { forceAnalysis: true });
+
+    expect(first.versions[0].note).toContain(LAYOUT_UNCHECKED_NOTE);
+    expect(retry.versions[0].note).toContain(LAYOUT_UNCHECKED_NOTE);
+    expect(recovered.versions[0].note).not.toContain(LAYOUT_UNCHECKED_NOTE);
+    expect(analyze).toHaveBeenCalledTimes(3);
+    expect(analyzeGeneral).toHaveBeenCalledTimes(3);
+  });
+
   it('tries again when the first analysis failed, for example because the backend was down', async () => {
     serveLesson();
     const { analyze, analyzeGeneral, gateway } = backendReturning(new Error('down'), [ITALIC_IN_ACTION_TAB]);
@@ -190,6 +246,25 @@ describe('createAnalysisReviewRepository', () => {
     expect(note).toContain(MODEL_UNAVAILABLE_NOTE);
     expect(note).not.toContain('MODEL_NAME');
     expect(console.warn).toHaveBeenCalledWith(expect.stringContaining('MODEL_NAME is not set'));
+  });
+
+  it('retries missing model output after a reload and restores the successful version', async () => {
+    serveLesson();
+    const { analyze, analyzeGeneral, gateway } = backendReturning([ITALIC_IN_ACTION_TAB]);
+    analyzeGeneral.mockResolvedValueOnce({
+      recommendations: [],
+      modelError: 'Unavailable',
+      layoutError: null,
+    });
+
+    await createAnalysisReviewRepository(fallback, gateway, samplePage).loadSession(capturedPage);
+    const reopened = await createAnalysisReviewRepository(fallback, gateway, samplePage).loadSession(
+      capturedPage,
+    );
+
+    expect(reopened.versions.map((version) => version.suggestions.length)).toEqual([1, 1]);
+    expect(analyze).toHaveBeenCalledTimes(1);
+    expect(analyzeGeneral).toHaveBeenCalledTimes(2);
   });
 
   it('says in plain words when the layout was not checked, and keeps the details in the console', async () => {

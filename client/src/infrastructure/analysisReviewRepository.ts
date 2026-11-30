@@ -29,19 +29,37 @@ const STUB_PAGE = '<html><head></head><body><p>Text</p></body></html>';
  */
 const GENERAL_VERSION_ID = 'general';
 const DYSLEXIA_VERSION_ID = 'dyslexia';
+const STORAGE_PREFIX = 'tvo-chameleon:capture-analysis:v1:';
 
 /** What one of the two analyses found for its version, or the reason there is nothing. */
 interface Found {
   suggestions: Suggestion[];
   note: string;
-  /** True when the analysis could not be run at all, so the next visit to the page should try again. */
-  failed?: boolean;
+  /** True when a step of the analysis needs to be retried on the next visit. */
+  retry?: boolean;
 }
 
 const notRun = (error: unknown): Found => {
   console.warn('The analysis could not be run:', error);
-  return { suggestions: [], note: ANALYSIS_UNAVAILABLE_NOTE, failed: true };
+  return { suggestions: [], note: ANALYSIS_UNAVAILABLE_NOTE, retry: true };
 };
+
+function readSavedAnalysis(key: string): Found | undefined {
+  try {
+    const saved = JSON.parse(localStorage.getItem(key) ?? 'null') as Found | null;
+    if (saved && Array.isArray(saved.suggestions) && typeof saved.note === 'string') return saved;
+  } catch {
+    // An invalid entry or unavailable storage is a cache miss.
+  }
+}
+
+function saveAnalysis(key: string, found: Found): void {
+  try {
+    localStorage.setItem(key, JSON.stringify(found));
+  } catch {
+    // The result remains usable in memory if storage is full or unavailable.
+  }
+}
 
 /** What a page's suggestions need besides the change itself: the page they are on and its lesson tabs. */
 interface Placement {
@@ -127,28 +145,46 @@ export function createAnalysisReviewRepository(
     return {
       suggestions: placed(suggestions, recommendations, placement, `${GENERAL_VERSION_ID}-`),
       note: notes.filter(Boolean).join(' '),
+      retry: Boolean(modelError || layoutError),
     };
   }
 
-  /**
-   * What each analysis found for each page, kept for as long as the app is open. The language model can take
-   * minutes, so going back to a page that was already analysed must not run it again. An analysis that could
-   * not be run (the backend was down) is not kept, so the next visit tries that one again; the other
-   * version's result stays, with the ids its decisions were saved under.
-   */
+  // Share in-flight work and keep results usable even if browser storage is unavailable.
   const results = new Map<string, Promise<Found>>();
-  function once(key: string, run: () => Promise<Found>): Promise<Found> {
-    let result = results.get(key);
-    if (!result) {
-      result = run().catch(notRun);
-      results.set(key, result);
-      void result.then((found) => found.failed && results.delete(key));
+  function analyseVersion(
+    pageUrl: string,
+    versionId: string,
+    forceAnalysis: boolean,
+    run: () => Promise<Found>,
+  ): Promise<Found> {
+    // Each capture has a new URL, including when the same source page is captured again.
+    const key = `${STORAGE_PREFIX}${pageUrl}#${versionId}`;
+    if (!forceAnalysis) {
+      const existing = results.get(key);
+      if (existing) return existing;
+      const saved = readSavedAnalysis(key);
+      if (saved) {
+        const result = Promise.resolve(saved);
+        results.set(key, result);
+        return result;
+      }
     }
+    const result = run()
+      .catch(notRun)
+      .then((found) => {
+        // An older request may finish after a recheck. Only the current result can update the cache.
+        if (results.get(key) === result) {
+          if (found.retry) results.delete(key);
+          else saveAnalysis(key, found);
+        }
+        return found;
+      });
+    results.set(key, result);
     return result;
   }
 
   /** Runs both analyses on the same HTML. One failing leaves the other version's suggestions in place. */
-  async function analysePage(page: ReviewedPage) {
+  async function analysePage(page: ReviewedPage, forceAnalysis: boolean) {
     const pageHtml = await fetchText(page.url);
     const targetFrame = findLessonFrame(pageHtml);
     const htmlUrl = targetFrame ? folderOf(page.url) + targetFrame : page.url;
@@ -158,8 +194,12 @@ export function createAnalysisReviewRepository(
     const lessonTabs = standardLessonTabs(readLessonTabs(html));
     const placement = { pageUrl: page.url, knownTabIds: new Set(lessonTabs.map((tab) => tab.id)) };
     const [general, dyslexia] = await Promise.all([
-      once(`${page.url}#${GENERAL_VERSION_ID}`, () => generalSuggestions(html, htmlUrl, placement)),
-      once(`${page.url}#${DYSLEXIA_VERSION_ID}`, () => dyslexiaSuggestions(html, placement)),
+      analyseVersion(page.url, GENERAL_VERSION_ID, forceAnalysis, () =>
+        generalSuggestions(html, htmlUrl, placement),
+      ),
+      analyseVersion(page.url, DYSLEXIA_VERSION_ID, forceAnalysis, () =>
+        dyslexiaSuggestions(html, placement),
+      ),
     ]);
     return {
       targetFrame,
@@ -177,7 +217,7 @@ export function createAnalysisReviewRepository(
     );
 
   return {
-    loadSession: async (page) => {
+    loadSession: async (page, { forceAnalysis = false } = {}) => {
       const base = await fallback.loadSession(page);
       if (page.url === samplePage.url) return base;
 
@@ -186,7 +226,7 @@ export function createAnalysisReviewRepository(
         suggestions: [],
       }));
       try {
-        const { targetFrame, lessonTabs, found } = await analysePage(page);
+        const { targetFrame, lessonTabs, found } = await analysePage(page, forceAnalysis);
         return { ...base, targetFrame, lessonTabs, versions: withAnalysis(blankVersions, found) };
       } catch (error) {
         // Without the captured page there is nothing to analyse, so say what is missing instead of failing.
@@ -200,6 +240,6 @@ export function createAnalysisReviewRepository(
         };
       }
     },
-    saveDecision: fallback.saveDecision,
+    saveDecisions: fallback.saveDecisions,
   };
 }
