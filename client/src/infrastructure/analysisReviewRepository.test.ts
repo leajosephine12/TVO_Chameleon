@@ -177,6 +177,43 @@ describe('createAnalysisReviewRepository', () => {
     expect(analyzeGeneral).toHaveBeenCalledTimes(2);
   });
 
+  it('rechecks both versions despite saved results and keeps the new results after a reload', async () => {
+    serveLesson();
+    const { analyze, analyzeGeneral, gateway } = backendReturning([ITALIC_IN_ACTION_TAB], []);
+    const first = await createAnalysisReviewRepository(fallback, gateway, samplePage).loadSession(
+      capturedPage,
+    );
+    expect(first.versions.map((version) => version.suggestions.length)).toEqual([1, 1]);
+
+    analyzeGeneral.mockResolvedValueOnce({ recommendations: [], modelError: null, layoutError: null });
+    const repository = createAnalysisReviewRepository(fallback, gateway, samplePage);
+    const checked = await repository.loadSession(capturedPage, { forceAnalysis: true });
+    expect(checked.versions.map((version) => version.suggestions.length)).toEqual([0, 0]);
+    expect(
+      await createAnalysisReviewRepository(fallback, gateway, samplePage).loadSession(capturedPage),
+    ).toEqual(checked);
+    expect(analyze).toHaveBeenCalledTimes(2);
+    expect(analyzeGeneral).toHaveBeenCalledTimes(2);
+  });
+
+  it('can recheck the same capture repeatedly after layout failures', async () => {
+    serveLesson();
+    const { analyze, analyzeGeneral, gateway } = backendReturning();
+    const unavailableLayout = { recommendations: [], modelError: null, layoutError: 'Temporary error' };
+    analyzeGeneral.mockResolvedValueOnce(unavailableLayout).mockResolvedValueOnce(unavailableLayout);
+    const repository = createAnalysisReviewRepository(fallback, gateway, samplePage);
+
+    const first = await repository.loadSession(capturedPage);
+    const retry = await repository.loadSession(capturedPage, { forceAnalysis: true });
+    const recovered = await repository.loadSession(capturedPage, { forceAnalysis: true });
+
+    expect(first.versions[0].note).toContain(LAYOUT_UNCHECKED_NOTE);
+    expect(retry.versions[0].note).toContain(LAYOUT_UNCHECKED_NOTE);
+    expect(recovered.versions[0].note).not.toContain(LAYOUT_UNCHECKED_NOTE);
+    expect(analyze).toHaveBeenCalledTimes(3);
+    expect(analyzeGeneral).toHaveBeenCalledTimes(3);
+  });
+
   it('tries again when the first analysis failed, for example because the backend was down', async () => {
     serveLesson();
     const { analyze, analyzeGeneral, gateway } = backendReturning(new Error('down'), [ITALIC_IN_ACTION_TAB]);

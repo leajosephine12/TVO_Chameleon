@@ -1,35 +1,43 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ReviewedPage, ReviewSession, ReviewStatus } from '../domain/review';
 import type { ReviewRepository } from './ports';
 
 /**
  * Loads the review of a page and records decisions, undoing a decision that could not be saved.
- * `isLoading` is true from the moment the page changes until its review has arrived. Until then `session`
- * still holds the previous page's review, so callers must not show it as this page's.
+ * Until a load or recheck finishes, `session` still holds the last review that arrived.
  */
 export function useReviewSession(repository: ReviewRepository, page: ReviewedPage) {
   const [session, setSession] = useState<ReviewSession | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loadedPageUrl, setLoadedPageUrl] = useState<string | null>(null);
+  const activeLoad = useRef(0);
+
+  const load = useCallback(
+    async (forceAnalysis = false) => {
+      const request = ++activeLoad.current;
+      setLoadedPageUrl(null);
+      setError(null);
+      try {
+        const loaded = await repository.loadSession(page, { forceAnalysis });
+        if (request !== activeLoad.current) return;
+        setSession(loaded);
+      } catch {
+        if (request !== activeLoad.current) return;
+        setError('The review could not be loaded.');
+      }
+      setLoadedPageUrl(page.url);
+    },
+    [repository, page],
+  );
 
   useEffect(() => {
-    let cancelled = false;
-    repository
-      .loadSession(page)
-      .then((loaded) => {
-        if (cancelled) return;
-        setSession(loaded);
-        setLoadedPageUrl(page.url);
-      })
-      .catch(() => {
-        if (cancelled) return;
-        setError('The review could not be loaded.');
-        setLoadedPageUrl(page.url); // nothing more is coming for this page
-      });
+    void load();
     return () => {
-      cancelled = true;
+      activeLoad.current++;
     };
-  }, [repository, page]);
+  }, [load]);
+
+  const recheck = () => void load(true);
 
   const decide = useCallback(
     (suggestionId: string, status: ReviewStatus) => {
@@ -46,5 +54,5 @@ export function useReviewSession(repository: ReviewRepository, page: ReviewedPag
     [repository, session],
   );
 
-  return { session, error, decide, isLoading: loadedPageUrl !== page.url };
+  return { session, error, decide, recheck, isLoading: loadedPageUrl !== page.url };
 }

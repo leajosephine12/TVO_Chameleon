@@ -35,7 +35,7 @@ const STORAGE_PREFIX = 'tvo-chameleon:capture-analysis:v1:';
 interface Found {
   suggestions: Suggestion[];
   note: string;
-  /** True when an analysis or its model step needs to be retried on the next visit. */
+  /** True when a step of the analysis needs to be retried on the next visit. */
   retry?: boolean;
 }
 
@@ -145,32 +145,46 @@ export function createAnalysisReviewRepository(
     return {
       suggestions: placed(suggestions, recommendations, placement, `${GENERAL_VERSION_ID}-`),
       note: notes.filter(Boolean).join(' '),
-      retry: Boolean(modelError),
+      retry: Boolean(modelError || layoutError),
     };
   }
 
   // Share in-flight work and keep results usable even if browser storage is unavailable.
   const results = new Map<string, Promise<Found>>();
-  function once(pageUrl: string, versionId: string, run: () => Promise<Found>): Promise<Found> {
+  function analyseVersion(
+    pageUrl: string,
+    versionId: string,
+    forceAnalysis: boolean,
+    run: () => Promise<Found>,
+  ): Promise<Found> {
     // Each capture has a new URL, including when the same source page is captured again.
     const key = `${STORAGE_PREFIX}${pageUrl}#${versionId}`;
-    let result = results.get(key);
-    if (!result) {
+    if (!forceAnalysis) {
+      const existing = results.get(key);
+      if (existing) return existing;
       const saved = readSavedAnalysis(key);
-      result = saved ? Promise.resolve(saved) : run().catch(notRun);
-      results.set(key, result);
-      if (!saved) {
-        void result.then((found) => {
-          if (found.retry) results.delete(key);
-          else saveAnalysis(key, found);
-        });
+      if (saved) {
+        const result = Promise.resolve(saved);
+        results.set(key, result);
+        return result;
       }
     }
+    const result = run()
+      .catch(notRun)
+      .then((found) => {
+        // An older request may finish after a recheck. Only the current result can update the cache.
+        if (results.get(key) === result) {
+          if (found.retry) results.delete(key);
+          else saveAnalysis(key, found);
+        }
+        return found;
+      });
+    results.set(key, result);
     return result;
   }
 
   /** Runs both analyses on the same HTML. One failing leaves the other version's suggestions in place. */
-  async function analysePage(page: ReviewedPage) {
+  async function analysePage(page: ReviewedPage, forceAnalysis: boolean) {
     const pageHtml = await fetchText(page.url);
     const targetFrame = findLessonFrame(pageHtml);
     const htmlUrl = targetFrame ? folderOf(page.url) + targetFrame : page.url;
@@ -180,8 +194,12 @@ export function createAnalysisReviewRepository(
     const lessonTabs = standardLessonTabs(readLessonTabs(html));
     const placement = { pageUrl: page.url, knownTabIds: new Set(lessonTabs.map((tab) => tab.id)) };
     const [general, dyslexia] = await Promise.all([
-      once(page.url, GENERAL_VERSION_ID, () => generalSuggestions(html, htmlUrl, placement)),
-      once(page.url, DYSLEXIA_VERSION_ID, () => dyslexiaSuggestions(html, placement)),
+      analyseVersion(page.url, GENERAL_VERSION_ID, forceAnalysis, () =>
+        generalSuggestions(html, htmlUrl, placement),
+      ),
+      analyseVersion(page.url, DYSLEXIA_VERSION_ID, forceAnalysis, () =>
+        dyslexiaSuggestions(html, placement),
+      ),
     ]);
     return {
       targetFrame,
@@ -199,7 +217,7 @@ export function createAnalysisReviewRepository(
     );
 
   return {
-    loadSession: async (page) => {
+    loadSession: async (page, { forceAnalysis = false } = {}) => {
       const base = await fallback.loadSession(page);
       if (page.url === samplePage.url) return base;
 
@@ -208,7 +226,7 @@ export function createAnalysisReviewRepository(
         suggestions: [],
       }));
       try {
-        const { targetFrame, lessonTabs, found } = await analysePage(page);
+        const { targetFrame, lessonTabs, found } = await analysePage(page, forceAnalysis);
         return { ...base, targetFrame, lessonTabs, versions: withAnalysis(blankVersions, found) };
       } catch (error) {
         // Without the captured page there is nothing to analyse, so say what is missing instead of failing.

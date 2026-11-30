@@ -4,7 +4,7 @@ import type { ReviewedPage, ReviewSession, ReviewStatus } from '../domain/review
 
 /** What the app needs from a data source. A server-backed version implements this same interface. */
 export interface ReviewRepository {
-  loadSession(page: ReviewedPage): Promise<ReviewSession>;
+  loadSession(page: ReviewedPage, options?: { forceAnalysis?: boolean }): Promise<ReviewSession>;
   saveDecision(suggestionId: string, status: ReviewStatus): Promise<void>;
 }
 
