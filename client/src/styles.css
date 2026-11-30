@@ -300,6 +300,7 @@ p {
 /* Plain buttons in the preview bar share one look: Full screen and, for visitors, Back to review. */
 .fullscreen-button,
 .back-to-review,
+.apply-all-button,
 .recheck-button {
   display: inline-flex;
   align-items: center;
@@ -352,12 +353,30 @@ p {
   border-bottom: 1px solid var(--line-soft);
 }
 
-.recheck-button {
-  align-self: flex-end;
+.review-actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.review-actions button {
+  justify-content: center;
+}
+
+.apply-all-button {
+  color: var(--ok);
+}
+
+.apply-all-button:hover:not(:disabled) {
+  background: var(--ok-soft);
+}
+
+.apply-all-button:disabled,
+.recheck-button:disabled {
+  opacity: 0.6;
 }
 
 .recheck-button:disabled {
-  opacity: 0.6;
   cursor: progress;
 }
 

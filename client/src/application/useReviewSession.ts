@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { ReviewedPage, ReviewSession, ReviewStatus } from '../domain/review';
+import type { Decisions, ReviewedPage, ReviewSession, ReviewStatus } from '../domain/review';
 import type { ReviewRepository } from './ports';
 
 /**
@@ -40,15 +40,23 @@ export function useReviewSession(repository: ReviewRepository, page: ReviewedPag
   const recheck = () => void load(true);
 
   const decide = useCallback(
-    (suggestionId: string, status: ReviewStatus) => {
-      const setStatus = (next: ReviewStatus | undefined) =>
-        setSession((s) => s && { ...s, decisions: { ...s.decisions, [suggestionId]: next ?? 'open' } });
-      const previous = session?.decisions[suggestionId];
+    (suggestionIds: string[], status: ReviewStatus) => {
+      if (suggestionIds.length === 0) return;
+      const changes: Decisions = Object.fromEntries(suggestionIds.map((id) => [id, status]));
+      const previous: Decisions = Object.fromEntries(
+        suggestionIds.map((id) => [id, session?.decisions[id] ?? 'open']),
+      );
+      const setDecisions = (decisions: Decisions) =>
+        setSession((s) => s && { ...s, decisions: { ...s.decisions, ...decisions } });
       setError(null);
-      setStatus(status);
-      repository.saveDecision(suggestionId, status).catch(() => {
-        setStatus(previous);
-        setError('That decision could not be saved. Try again.');
+      setDecisions(changes);
+      repository.saveDecisions(changes).catch(() => {
+        setDecisions(previous);
+        setError(
+          suggestionIds.length === 1
+            ? 'That decision could not be saved. Try again.'
+            : 'Those decisions could not be saved. Try again.',
+        );
       });
     },
     [repository, session],

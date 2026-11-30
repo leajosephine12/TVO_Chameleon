@@ -240,6 +240,6 @@ export function createAnalysisReviewRepository(
         };
       }
     },
-    saveDecision: fallback.saveDecision,
+    saveDecisions: fallback.saveDecisions,
   };
 }

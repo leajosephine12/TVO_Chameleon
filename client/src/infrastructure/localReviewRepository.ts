@@ -29,9 +29,9 @@ export function createLocalReviewRepository(
           : sampleVersions.map((version) => ({ ...version, suggestions: [] })),
       decisions: readDecisions(),
     }),
-    saveDecision: async (suggestionId, status) => {
+    saveDecisions: async (decisions) => {
       try {
-        localStorage.setItem(STORAGE_KEY, JSON.stringify({ ...readDecisions(), [suggestionId]: status }));
+        localStorage.setItem(STORAGE_KEY, JSON.stringify({ ...readDecisions(), ...decisions }));
       } catch {
         // Storage can be blocked. The decision still holds until the page is reloaded.
       }

@@ -29,7 +29,7 @@ interface Props {
   onGroupChange: (groupId: string) => void;
   onVersionChange: (versionId: string) => void;
   onSelect: (suggestionId: string | null) => void;
-  onDecide: (suggestionId: string, status: ReviewStatus) => void;
+  onDecide: (suggestionIds: string[], status: ReviewStatus) => void;
   onSeeVisitorView: () => void;
 }
 
@@ -109,9 +109,26 @@ export function ReviewPanel({
           ))}
         </div>
         {onRecheck && (
-          <button type="button" className="recheck-button" onClick={onRecheck} disabled={isLoading}>
-            {isLoading ? 'Checking…' : 'Recheck page'}
-          </button>
+          <div className="review-actions">
+            <button
+              type="button"
+              className="apply-all-button"
+              disabled={versionCounts.open === 0}
+              onClick={() =>
+                onDecide(
+                  allSuggestions
+                    .filter((suggestion) => statusOf(decisions, suggestion.id) === 'open')
+                    .map((suggestion) => suggestion.id),
+                  'approved',
+                )
+              }
+            >
+              Apply All
+            </button>
+            <button type="button" className="recheck-button" onClick={onRecheck} disabled={isLoading}>
+              {isLoading ? 'Checking…' : 'Recheck page'}
+            </button>
+          </div>
         )}
         {/* While a page loads or has no suggestions, the message in the list says so; a 0 of 0 bar adds nothing. */}
         {allSuggestions.length > 0 && (
@@ -181,7 +198,7 @@ export function ReviewPanel({
               <SuggestionDetail
                 suggestion={suggestion}
                 status={statusOf(decisions, suggestion.id)}
-                onDecide={(status) => onDecide(suggestion.id, status)}
+                onDecide={(status) => onDecide([suggestion.id], status)}
                 onPrevious={() => step(-1)}
                 onNext={() => step(1)}
               />

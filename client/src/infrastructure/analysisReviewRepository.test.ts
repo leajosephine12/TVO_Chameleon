@@ -65,7 +65,7 @@ const fallback: ReviewRepository = {
     ],
     decisions: {},
   }),
-  saveDecision: async () => undefined,
+  saveDecisions: async () => undefined,
 };
 
 function backendReturning(...results: Array<Recommendation[] | Error>) {
