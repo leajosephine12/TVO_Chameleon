@@ -42,7 +42,7 @@ MAX_PROPOSALS_CHECKED = UNLIMITED if NO_LIMITS else 30
 # (the model never retypes it), so a change can never be applied to text that has since changed.
 NEEDS_EXPECTED = {
     "text_to_list", "split_into_steps", "split_paragraph", "set_link_text", "set_button_label", "set_alt_text",
-    "add_section_heading", "add_heading_before", "explain_term",
+    "add_section_heading", "add_heading_before", "explain_term", "split_list_item",
 }
 
 

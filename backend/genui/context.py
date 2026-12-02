@@ -52,8 +52,6 @@ def is_actionable(f: dict, index: dict[str, Tag]) -> bool:
         return bool(m.get("abbreviation"))
     if policy.scope == "anchor":
         return True
-    if f["metric_id"] == "S5" and "items" not in m:  # a list item with several sentences has no safe typed change
-        return False
     if f["metric_id"] == "N8" and "links" not in m:  # menu depth has no safe typed change
         return False
     if f["metric_id"] == "L12":
@@ -69,7 +67,7 @@ def _describe(block_id: str, tag: Tag, ids: dict[int, str]) -> dict:
     if tag.name == "img":
         src = (tag.get("src") or "").rsplit("/", 1)[-1]
         info.update(file_name=src, alt=tag.get("alt", ""))
-    if tag.name in {"a", "button"} or tag.get("role") == "button":
+    if tag.name in {"a", "button", "img", "svg"} or tag.get("role") == "button":
         hints = [tag.get("aria-label"), tag.get("title"), " ".join(tag.get("class", []))]
         info["hint"] = " ".join(h for h in hints if h)[:120]
     if tag.name in {"ul", "ol"}:

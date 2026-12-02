@@ -15,6 +15,7 @@ from app.model.runner import ModelOutputError
 from bs4 import BeautifulSoup
 from pydantic import TypeAdapter, ValidationError
 
+from .advice import advice_recommendations
 from .computed import COMPUTED_METRICS, computed_recommendations
 from .measure import measure
 from .planner import PlanResult, plan_changes
@@ -26,6 +27,7 @@ _CHANGE = TypeAdapter(Change)
 # The one field a reviewer's edit of `suggestion` replaces, per typed change.
 _EDIT_FIELD = {
     "set_style": "value", "set_link_text": "text", "set_button_label": "label", "add_button_label": "label",
+    "add_image_label": "label",
     "set_alt_text": "alt", "add_section_heading": "heading", "add_heading_before": "heading",
 }
 
@@ -55,6 +57,7 @@ def analyze_general(html: str, url: str | None = None, rendered: dict | None = N
     except MODEL_ERRORS as e:
         model_error = str(e)  # the measured findings still ship; the UI can say the model step failed
         report = PlanResult(recommendations=recommendations, rejected=computed_rejected).report()
+    recommendations = recommendations + advice_recommendations(html, findings)  # measured, with nothing to apply
     return {"level": "general", "recommendations": recommendations, "model_error": model_error,
             "findings": _capped(findings), "guardrails": report}
 

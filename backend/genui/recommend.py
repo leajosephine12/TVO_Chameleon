@@ -55,6 +55,10 @@ def before_after(p: Proposal, change, ctx: Context) -> tuple[str, str]:
         return text, "\n".join(([change.intro] if change.intro else []) + steps)
     if a == "split_paragraph":
         return text, "\n\n".join(change.parts)
+    if a == "split_list_item":
+        return text, "\n".join(f"- {item}" for item in change.items)
+    if a == "add_image_label":
+        return "(an icon with no text)", change.label
     if a == "add_button_label":
         return "(no text, only an icon)", change.label
     if a == "set_link_text":

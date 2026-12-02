@@ -182,7 +182,7 @@ const important = (declarations: string): string =>
  * Turns the general accessibility recommendations (POST /analyze_general) into suggestions.
  * The backend's renderer has already built what each change looks like, so nothing is worked out here:
  * a style change is CSS for the block, and any other change is the HTML that replaces the block.
- * A recommendation is left out when its block is not on the captured page.
+ * A recommendation is left out when its block is not on the captured page. Advice is always kept.
  */
 export function suggestionsFromGeneralRecommendations(
   recommendations: Recommendation[],
@@ -190,6 +190,20 @@ export function suggestionsFromGeneralRecommendations(
 ): Suggestion[] {
   return recommendations.flatMap((rec) => {
     const block = blocks[rec.block_id];
+    if (rec.advice) {
+      // Nothing to preview or apply: the card says what was found, and the element is outlined if there is one.
+      return [
+        {
+          ...toSuggestion(rec, { kind: 'css', css: '' }, block),
+          ...(block ? {} : { location: 'Whole page' }),
+          title: rec.title ?? 'Advice',
+          category: CATEGORIES.find((category) => category === rec.category) ?? 'reading',
+          whatWouldChange: 'Nothing changes on the page. This is advice for its author.',
+          patches: [],
+          adviceOnly: true,
+        },
+      ];
+    }
     // A page-wide style (too many fonts) has no block: it goes on the body, where the backend applies it.
     const selector = rec.block_id === 'page' && rec.preview_css ? 'body' : block?.selector;
     if (!selector) return [];

@@ -194,6 +194,53 @@ def test_a_tight_paragraph_gap_is_fixed_by_code_and_small_targets_and_fonts_reac
     assert out["skipped"] == [] and 'style="padding: 6px"' in out["adapted_html"]
 
 
+FIXABLE = ('<html><head><title>Grade 4 Mathematics</title></head><body><h1>Welcome back</h1>'
+           '<nav><a href="/s1">Read the story of the three little pigs</a>'
+           '<a href="/s2">Read the story of the three little pigs again</a></nav><nav><a href="/b">Help</a></nav>'
+           '<p>The form was sent by the students before the bell rang at noon.</p>'
+           '<ul><li>What did you see? What did you hear?</li></ul>'
+           '<p><img src="/img/star.svg"></p></body></html>')
+
+
+def test_only_what_no_change_can_fix_is_read_only_advice():
+    result = analyze_general(FIXABLE, config=REAL, caller=FakeModel(reply()), judgement=False)
+    advice = {r.type: r for r in result["recommendations"] if r.advice}
+    assert set(advice) == {"N1", "N3", "N6", "N7"}  # navigation the page does not have; T6 J4 J9 S5 L11 are fixes
+    assert advice["N6"].block_id == "page" and advice["N6"].change is None and "one main" in advice["N6"].suggestion
+    out = apply_general(FIXABLE, accept(result["recommendations"], *[r.id for r in result["recommendations"]]))
+    assert out["applied"] == [] and out["skipped"] == [] and "Welcome back" in out["adapted_html"]
+
+
+def test_passive_voice_title_menu_labels_list_items_and_icons_get_a_real_fix():
+    passive = "The form was sent by the students before the bell rang at noon."
+    model = FakeModel(reply(
+        p("T6", "p-1", {"action": "replace_text", "original": passive, "value": "The students sent the form before the bell rang at noon."}),
+        p("J4", "h1-1", {"action": "replace_text", "original": "Welcome back", "value": "Grade 4 mathematics"}),
+        p("J9", "a-2", {"action": "set_link_text", "text": "Hear the wolf's side"}),
+        p("S5", "li-1", {"action": "split_list_item", "items": ["What did you see?", "What did you hear?"]}),
+        p("L11", "img-1", {"action": "add_image_label", "label": "Favourite"}),
+    ))
+    result = analyze_general(FIXABLE, config=REAL, caller=model, judgement=False)
+    fixes = [r for r in result["recommendations"] if not r.advice]
+    assert sorted(r.type for r in fixes) == ["J4", "J9", "L11", "S5", "T6"], result["guardrails"]["rejected"]
+    soup = BeautifulSoup(apply_general(FIXABLE, accept(fixes, *[r.id for r in fixes]))["adapted_html"], "html.parser")
+    assert soup.h1.get_text() == "Grade 4 mathematics" and soup.p.get_text().startswith("The students sent")
+    assert [li.get_text() for li in soup.find_all("li")] == ["What did you see?", "What did you hear?"]
+    assert soup.img.find_next_sibling("span").get_text() == "Favourite"
+    assert soup.find_all("a")[1].get_text() == "Hear the wolf's side" and soup.find_all("a")[1]["href"] == "/s2"
+
+
+def test_a_fix_that_leaves_the_problem_in_place_is_rejected():
+    still_passive = p("T6", "p-1", {"action": "replace_text", "original": "The form was sent by the students",
+                                    "value": "The paper was sent by the students"})
+    reworded = p("S5", "li-1", {"action": "split_list_item", "items": ["What did you see?", "And what did you hear?"]})
+    generic = p("L11", "img-1", {"action": "add_image_label", "label": "Icon"})
+    result = analyze_general(FIXABLE, config=REAL, caller=FakeModel(reply(still_passive, reworded, generic)), judgement=False, max_retries=0)
+    reasons = " ".join(r["reasons"][0] for r in result["guardrails"]["rejected"])
+    assert [r for r in result["recommendations"] if not r.advice] == []
+    assert "did not improve" in reasons and "exactly the words" in reasons and "what the icon means" in reasons
+
+
 def test_without_a_model_the_stand_in_goes_through_the_same_guardrails():
     findings = measure(HTML, uncapped=True)
     result = plan_changes(HTML, findings, config=MOCK, judgement=False)
@@ -208,7 +255,7 @@ def test_a_model_that_cannot_be_reached_is_reported_and_the_findings_still_ship(
 
     monkeypatch.setattr("genui.planner.standin_caller", unreachable)
     out = analyze_general(HTML)
-    assert out["recommendations"] == [] and "Could not reach the model" in out["model_error"]
+    assert [r for r in out["recommendations"] if not r.advice] == [] and "Could not reach the model" in out["model_error"]
     assert {"T3", "J5", "S5"} <= {f["metric_id"] for f in out["findings"]}
 
 

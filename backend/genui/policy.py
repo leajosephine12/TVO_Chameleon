@@ -50,6 +50,9 @@ POLICY: dict[str, MetricPolicy] = {
                        f"Split the sentence so each has at most {_t('T4', 'max_conjunctions')} conjunctions."),
     "T5": MetricPolicy("Sentence nests clauses", "reading", ("replace_text",), 2, "judgement",
                        "Rewrite the sentence as shorter ones with at most one subordinate clause each."),
+    "T6": MetricPolicy("Passive voice", "reading", ("replace_text",), 3, "block",
+                       "Rewrite one of the sentences under 'examples' in active voice. Only when the block says who does the "
+                       "action: never invent who did it."),
     "T7": MetricPolicy("Rare words", "reading", ("replace_text",), 3, "block",
                        "Replace the rare words in one sentence with familiar ones; keep names."),
     "T8": MetricPolicy("Abbreviation is never explained", "reading", ("explain_term",), 3, "term",
@@ -65,8 +68,9 @@ POLICY: dict[str, MetricPolicy] = {
                        "Add a short heading that names what the section is about."),
     "S4": MetricPolicy("Items listed inline", "cognitive", ("text_to_list",), 2, "judgement",
                        "Turn the inline enumeration into a list; keep every item."),
-    "S5": MetricPolicy("List is too long", "cognitive", ("split_list",), 2, "block",
-                       f"Cut it into lists under short headings, at most {_t('S5', 'max_items')} items each."),
+    "S5": MetricPolicy("List is hard to scan", "cognitive", ("split_list", "split_list_item"), 4, "block",
+                       f"A list (measured 'items'): split_list into lists under short headings, at most {_t('S5', 'max_items')} "
+                       "items each. A list item (measured 'sentences'): split_list_item, one sentence per item, same words."),
     "S6": MetricPolicy("Step packs several actions", "cognitive", ("split_into_steps",), 2, "judgement",
                        "Split into numbered steps with one action each."),
     "S7": MetricPolicy("Heading hides its key word", "cognitive", ("replace_text",), 2, "heading",
@@ -78,8 +82,13 @@ POLICY: dict[str, MetricPolicy] = {
                        "Name the topic of the section in at most 8 words."),
     "J3": MetricPolicy("Heading does not match its section", "cognitive", ("replace_text",), 2, "heading",
                        "Name what the section is actually about, in at most 8 words, using words from the section."),
+    "J4": MetricPolicy("Page title and main heading differ", "wcag", ("replace_text",), 1, "block",
+                       "Rewrite the whole main heading so it uses the key words of the page title given under 'title'. "
+                       "Leave it out when the heading describes the page better than the title does."),
     "J5": MetricPolicy("Link text says nothing", "wcag", ("set_link_text",), 4, "block",
                        "Say where the link goes or what it does, in a few words."),
+    "J9": MetricPolicy("Menu labels are too alike", "cognitive", ("set_link_text",), 2, "block",
+                       "Rename this link so it differs from the other label under 'labels': say what is different about it."),
     "J11": MetricPolicy("Icon has no text", "wcag", ("add_button_label",), 4, "block",
                         "Add a short visible label for what the button does."),
     "J12": MetricPolicy("Alt text is missing or generic", "wcag", ("set_alt_text",), 4, "block",
@@ -91,6 +100,9 @@ POLICY: dict[str, MetricPolicy] = {
     # --- navigation ---
     "N8": MetricPolicy("Menu is too large", "cognitive", ("split_list",), 2, "block",
                        f"Cut it into lists under short headings, at most {_t('N8', 'max_links')} links each."),
+    "L11": MetricPolicy("Icon has no text next to it", "cognitive", ("add_image_label",), 4, "block",
+                        "Add a short label for what the icon means. Only when its file name, alt text or hint makes the "
+                        "meaning clear: never guess."),
     # --- layout (CSS only, from the rendered page) ---
     "L1": MetricPolicy("Lines are too long", "reading", ("set_style",), 2, "block",
                        f"Limit the line length to at most {_t('L1', 'max_chars')} characters (ideal 50-75)."),
@@ -115,7 +127,9 @@ JUDGEMENT_SCOPES = ("judgement", "heading")
 JUDGEMENT_METRICS = tuple(m for m, p in POLICY.items() if p.scope in JUDGEMENT_SCOPES)
 
 # Metrics measured by formula: a fix must lower the number (a sentence rewrite rarely reaches the target outright).
-FORMULA_KEYS = {"T1": "flesch_kincaid_grade", "T2": "dale_chall", "T7": "rare_pct"}
+FORMULA_KEYS = {"T1": "flesch_kincaid_grade", "T2": "dale_chall", "T7": "rare_pct", "T6": "passive_sentences"}
+# Metrics whose rewrite replaces a whole heading (the heading judgements, and J4 on the main heading).
+HEADING_REWRITES = tuple(m for m, p in POLICY.items() if p.scope == "heading") + ("J4",)
 
 # Report-only or unsupported metrics never reach the model.
 TIER_ORDER = {"C": 0, "D": 1, "E": 2, "F": 3}

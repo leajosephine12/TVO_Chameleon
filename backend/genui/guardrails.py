@@ -33,13 +33,13 @@ from pydantic import ValidationError
 
 from .context import Context
 from .measure import measure
-from .policy import FORMULA_KEYS, JUDGEMENT_SCOPES, MAX_CHANGES, POLICY, TIER_ORDER
+from .policy import FORMULA_KEYS, HEADING_REWRITES, JUDGEMENT_SCOPES, MAX_CHANGES, POLICY, TIER_ORDER
 from .schemas import Proposal, RewriteText
 
 _SEVERITY_RANK = {"high": 0, "medium": 1, "low": 2}
 _CSS_METRICS = {m for m, p in POLICY.items() if p.actions == ("set_style",)}
 # Counts that must not go up after any change (formula scores are compared per block instead).
-_REGRESSION_METRICS = ("T3", "T4", "S1", "S2", "S3", "S5", "T8", "J5", "J11", "J12", "J14", "N8", "M1")
+_REGRESSION_METRICS = ("T3", "T4", "S1", "S2", "S3", "S5", "T8", "J4", "J5", "J9", "J11", "J12", "J14", "N8", "L11", "M1")
 _GENERIC_HEADINGS = {"introduction", "more", "overview", "section", "heading", "untitled", "part 1", "part 2"}
 _ALT_PREFIXES = ("image of", "picture of", "photo of", "graphic of", "icon of")
 _WORD = re.compile(r"[a-z0-9]+")
@@ -79,6 +79,8 @@ def _items_text(change) -> str:
         return " ".join([change.intro or "", *change.steps])
     if change.action == "split_paragraph":
         return " ".join(change.parts)
+    if change.action == "split_list_item":
+        return " ".join(change.items)
     return ""
 
 
@@ -142,7 +144,7 @@ def quotes_exact(p: Proposal, ctx: Context, change) -> list[str]:
 
 
 def facts_preserved(p: Proposal, ctx: Context, change) -> list[str]:
-    if isinstance(p.change, RewriteText) and POLICY[p.metric_id].scope == "heading":
+    if isinstance(p.change, RewriteText) and p.metric_id in HEADING_REWRITES:
         # A heading is a label in Title Case, so capitals are not names here; its numbers ('Activity 4') still are facts.
         lost = sorted(numbers_in(p.change.original) - numbers_in(p.change.value))
         return [f"the heading lost number(s) {', '.join(lost)}. Keep every number."] if lost else []
@@ -173,7 +175,7 @@ def rewrite_size(p: Proposal, ctx: Context, change) -> list[str]:
     problems = []
     if value == original:
         problems.append("the rewrite is identical to the original.")
-    if POLICY[p.metric_id].scope == "heading":  # a whole new heading: the size rule below is for sentences
+    if p.metric_id in HEADING_REWRITES:  # a whole new heading: the size rule below is for sentences
         if original != _squash(ctx.text(p.block_id)):
             problems.append("'original' must be the whole heading.")
         if value.lower().strip(".:") in _GENERIC_HEADINGS or len(value.split()) > max(8, len(original.split())):
@@ -216,6 +218,9 @@ def label_quality(p: Proposal, ctx: Context, change) -> list[str]:
     elif a == "add_button_label":
         if change.label.lower() in THRESHOLDS["J14"]["stoplist"]:
             problems.append("the label must say what the button does.")
+    elif a == "add_image_label":
+        if change.label.lower() in THRESHOLDS["J12"]["stoplist"]:
+            problems.append("the label must say what the icon means, not that it is an image.")
     elif a == "explain_term":
         if _squash(change.explanation).lower() == change.term.lower():
             problems.append("the explanation must say more than the term.")

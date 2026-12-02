@@ -202,8 +202,21 @@ describe('general accessibility recommendations', () => {
       [recommendation({ type: 'L12', block_id: 'page', preview_css: 'font-family: Verdana, sans-serif' })],
       blocks,
     );
-    expect(pageWide.patches).toEqual([{ kind: 'css', css: 'body { font-family: Verdana, sans-serif !important; }' }]);
+    expect(pageWide.patches).toEqual([
+      { kind: 'css', css: 'body { font-family: Verdana, sans-serif !important; }' },
+    ]);
     expect(pageWide.location).toBe('Whole page');
+
+    const [advice] = suggestionsFromGeneralRecommendations(
+      [recommendation({ type: 'N6', block_id: 'page', title: 'More than one main menu', advice: true })],
+      blocks,
+    );
+    expect(advice).toMatchObject({
+      adviceOnly: true,
+      patches: [],
+      location: 'Whole page',
+      targetSelector: null,
+    });
 
     const suggestions = suggestionsFromGeneralRecommendations(
       [recommendation({ block_id: 'p-2', preview_html: '<p>x</p>' }), recommendation({ block_id: 'p-1' })],

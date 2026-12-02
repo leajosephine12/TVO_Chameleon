@@ -24,6 +24,8 @@ export interface Recommendation {
   preview_html?: string | null;
   /** CSS declarations for the block, for a style change such as "font-size: 16px; line-height: 1.5". */
   preview_css?: string | null;
+  /** True for something that was measured but cannot be changed for the reader, such as a missing breadcrumb. */
+  advice?: boolean;
 }
 
 export interface Analysis {

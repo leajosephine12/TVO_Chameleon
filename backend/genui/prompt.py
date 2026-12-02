@@ -22,6 +22,8 @@ ACTION_SHAPES = {
     "add_section_heading": '{"action":"add_section_heading","heading":"<topic, 40 characters or less>","level":2}',
     "add_heading_before": '{"action":"add_heading_before","heading":"<topic of what follows, 40 characters or less>","level":2}',
     "split_list": '{"action":"split_list","groups":[{"label":"<heading for this part, 40 characters or less>","item_ids":["<item block_id>","..."]}]}  (the item_ids of all groups, in order, are exactly the list\'s items; the items keep their text)',
+    "split_list_item": '{"action":"split_list_item","items":["<first sentence>","<second sentence>"]}  (items hold exactly the words of the list item, only cut into separate items; do not reword)',
+    "add_image_label": '{"action":"add_image_label","label":"<what the icon means, 40 characters or less>"}',
     "explain_term": '{"action":"explain_term","term":"<the term as written>","explanation":"<plain words, one line>"}',
     "stop_autoplay": '{"action":"stop_autoplay"}',
 }

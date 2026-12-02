@@ -10,6 +10,8 @@ LONG_SENTENCE = (
 HTML = f"""
 <html><body>
 <nav><ul>
+  <li><a href="/s1">Read the story of the three little pigs</a></li>
+  <li><a href="/s2">Read the story of the three little pigs again</a></li>
   <li><a href="/a">Topics</a>
     <ul><li><a href="/b">Deep</a>
       <ul><li><a href="/c">Deeper</a></li></ul>
@@ -49,7 +51,7 @@ def test_text_metrics():
     found = {f["metric_id"]: f for f in analyze_text(blocks_from(HTML))["findings"]}
     assert found["T3"]["measured"]["word_count"] > 25        # long sentence
     assert found["T4"]["measured"]["conjunctions"] > 2       # chained conjunctions
-    assert found["T6"].get("report_only") is True            # passive voice, report-only
+    assert found["T6"]["measured"]["passive_sentences"] >= 1  # passive voice
     assert found["T1"]["measured"]["flesch_kincaid_grade"] > 6
     assert "S1" in found                                     # long paragraph
     assert "nasa" not in found.get("T7", {}).get("measured", {}).get("rare_words", [])  # proper noun excluded
@@ -57,6 +59,9 @@ def test_text_metrics():
 
 def test_structure_checks():
     found = {f["metric_id"] for f in structure_checks(HTML, url="https://tvo.org/a/b/c/d")["findings"]}
+    assert "J9" in found                                     # two menu labels that differ by one word
+    titled = "<html><head><title>Grade 4 Mathematics</title></head><body><h1>Welcome back</h1></body></html>"
+    assert "J4" in {f["metric_id"] for f in structure_checks(titled)["findings"]}
     assert {"S2", "S3", "S5", "T8", "J5", "J11", "J12", "J14", "N1", "N2", "N6", "N8", "L11", "M1", "M2"} <= found
 
 
@@ -67,8 +72,8 @@ def test_findings_carry_citations():
 
 
 def test_clean_page_is_quiet():
-    clean = """<html><body>
-      <nav><a href="/" aria-current="page">Home</a><a href="/about">About us</a></nav>
+    clean = """<html><head><title>Our garden | School</title></head><body><h1>Our garden</h1>
+      <nav><a href="/" aria-current="page">Home</a><a href="/about">About us</a><a href="/about-you">About you</a></nav>
       <input type="search" name="search">
       <section><h2>Our garden</h2><p>We grow beans. The beans grow fast. Kids water them each day.</p></section>
     </body></html>"""
