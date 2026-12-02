@@ -241,6 +241,39 @@ def test_a_fix_that_leaves_the_problem_in_place_is_rejected():
     assert "did not improve" in reasons and "exactly the words" in reasons and "what the icon means" in reasons
 
 
+PNG = b"\x89PNG\r\n\x1a\n" + b"0" * 16
+
+
+def test_the_screenshot_is_judged_by_the_model_and_shown_as_advice_only():
+    html = "<h1>Title</h1><p>Short and clear.</p>"
+    seen = FakeModel(json.dumps({"observations": [
+        {"metric_id": "N11", "what": "Three buttons at the top look the same; none stands out."},
+        {"metric_id": "L5", "what": "<b>grey</b> icons"},                    # HTML: dropped
+        {"metric_id": "T3", "what": "A long sentence in the first paragraph."},  # not a vision check: dropped
+        *[{"metric_id": "J10", "what": f"Icon {n} does not match its label."} for n in range(4)],  # capped at 2
+    ]}))
+    out = analyze_general(html, rendered={"findings": [], "screenshot": PNG}, vision_caller=seen,
+                          config=REAL, caller=FakeModel(reply()), judgement=False)
+    cards = [r for r in out["recommendations"] if r.id.startswith("v")]
+    assert [r.type for r in cards] == ["N11", "J10", "J10"] and out["vision_error"] is None
+    assert all(r.advice and r.change is None and r.block_id == "page" for r in cards)
+    assert cards[0].original.startswith("Three buttons") and cards[0].evidence.startswith("model judgement / N11")
+    assert seen.calls[0][-1]["content"][1]["image_url"]["url"].startswith("data:image/png;base64,")
+
+
+def test_no_screenshot_means_no_vision_call_and_a_failing_one_costs_nothing_else():
+    seen = FakeModel(json.dumps({"observations": []}))
+    analyze_general(HTML, vision_caller=seen, config=REAL, caller=FakeModel(reply(*GOOD)), judgement=False)
+    assert seen.calls == []  # the page was not rendered
+
+    def blind(*args, **kwargs):
+        raise ModelCallError("Model server returned HTTP 400.")
+
+    out = analyze_general(HTML, rendered={"findings": [], "screenshot": PNG}, vision_caller=blind,
+                          config=REAL, caller=FakeModel(reply(*GOOD)), judgement=False)
+    assert out["vision_error"] == "Model server returned HTTP 400." and len([r for r in out["recommendations"] if not r.advice]) == 8
+
+
 def test_without_a_model_the_stand_in_goes_through_the_same_guardrails():
     findings = measure(HTML, uncapped=True)
     result = plan_changes(HTML, findings, config=MOCK, judgement=False)

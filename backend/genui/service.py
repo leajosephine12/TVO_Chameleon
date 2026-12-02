@@ -20,6 +20,7 @@ from .computed import COMPUTED_METRICS, computed_recommendations
 from .measure import measure
 from .planner import PlanResult, plan_changes
 from .schemas import A11yRecommendation
+from .vision import enabled as vision_enabled, vision_advice
 
 MODEL_ERRORS = (ModelConfigError, ModelCallError, ModelOutputError)
 APPROVED = ("accepted", "edited")
@@ -42,7 +43,8 @@ def _capped(findings: list[dict], per_metric: int = 10) -> list[dict]:
     return out
 
 
-def analyze_general(html: str, url: str | None = None, rendered: dict | None = None, **plan_options) -> dict:
+def analyze_general(html: str, url: str | None = None, rendered: dict | None = None, *, vision_caller=None,
+                    **plan_options) -> dict:
     findings = measure(html, url, uncapped=True)
     if rendered:
         findings += rendered["findings"]
@@ -58,7 +60,14 @@ def analyze_general(html: str, url: str | None = None, rendered: dict | None = N
         model_error = str(e)  # the measured findings still ship; the UI can say the model step failed
         report = PlanResult(recommendations=recommendations, rejected=computed_rejected).report()
     recommendations = recommendations + advice_recommendations(html, findings)  # measured, with nothing to apply
-    return {"level": "general", "recommendations": recommendations, "model_error": model_error,
+    vision_error = None
+    if rendered and rendered.get("screenshot") and (vision_enabled() or vision_caller):
+        try:  # its own call: a model that cannot take images must not cost the page its other recommendations
+            recommendations += vision_advice(rendered["screenshot"], config=plan_options.get("config"),
+                                             transport=plan_options.get("transport"), caller=vision_caller)
+        except MODEL_ERRORS as e:
+            vision_error = str(e)
+    return {"level": "general", "recommendations": recommendations, "model_error": model_error, "vision_error": vision_error,
             "findings": _capped(findings), "guardrails": report}
 
 
