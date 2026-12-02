@@ -5,6 +5,7 @@ import { useReviewSession } from '../application/useReviewSession';
 import { pageFromCapture, type PageCapture } from '../domain/capture';
 import {
   appliedSuggestions,
+  defaultGroupId,
   groupSuggestions,
   rankSuggestions,
   suggestionsInGroup,
@@ -65,7 +66,7 @@ export function ReviewWorkspace({ repository, captureGateway, samplePage }: Prop
     () => (session && version ? groupSuggestions(session.lessonTabs, version.suggestions) : []),
     [session, version],
   );
-  const activeGroupId = groups.find((g) => g.id === groupIdByPage[page.url])?.id ?? groups[0]?.id ?? '';
+  const activeGroupId = groups.find((g) => g.id === groupIdByPage[page.url])?.id ?? defaultGroupId(groups);
   const setActiveGroupId = (groupId: string) => setGroupIdByPage((ids) => ({ ...ids, [page.url]: groupId }));
   const setActiveVersionId = (versionId: string) =>
     setVersionIdByPage((ids) => ({ ...ids, [page.url]: versionId }));
