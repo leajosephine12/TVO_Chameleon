@@ -226,6 +226,30 @@ describe('createAnalysisReviewRepository', () => {
       expect(version.note).not.toContain('ECONNREFUSED');
     }
   });
+
+  it('keeps the other dyslexia suggestions when the CSS for one page-wide rule cannot be built', async () => {
+    serveLesson();
+    const pageWide: Recommendation = {
+      ...ITALIC_IN_ACTION_TAB,
+      id: 'r2',
+      block_id: 'page',
+      type: 'typography',
+      original: '',
+      suggestion: 'Use a sans-serif font.',
+    };
+    const { gateway } = backendReturning([ITALIC_IN_ACTION_TAB, pageWide]);
+    gateway.adapt = async () => {
+      throw new Error('500');
+    };
+
+    const session = await createAnalysisReviewRepository(fallback, gateway, samplePage).loadSession(
+      capturedPage,
+    );
+
+    const dyslexia = session.versions.find((v) => v.id === 'dyslexia');
+    expect(dyslexia?.suggestions.map((s) => s.title)).toEqual(['Italic text']);
+    expect(dyslexia?.note).not.toContain(ANALYSIS_UNAVAILABLE_NOTE);
+  });
 });
 
 describe('findLessonFrame', () => {

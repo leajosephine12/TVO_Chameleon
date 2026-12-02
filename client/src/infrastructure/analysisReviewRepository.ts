@@ -108,12 +108,17 @@ export function createAnalysisReviewRepository(
   async function dyslexiaSuggestions(html: string, placement: Placement): Promise<Found> {
     const { recommendations } = await analysis.analyze(html);
 
-    // Page-wide rules are previewed with the CSS the backend would inject for each of them.
+    // Page-wide rules are previewed with the CSS the backend would inject for each of them. One rule whose CSS
+    // could not be built is left out (it has nothing to preview); it must not take the other suggestions with it.
     const pageCss: Record<string, string> = {};
     await Promise.all(
       recommendations.filter(isPageWide).map(async (rec) => {
-        const adaptation = await analysis.adapt(STUB_PAGE, [{ ...rec, status: 'accepted' }]);
-        pageCss[rec.id] = adaptation.injectedCss;
+        try {
+          const adaptation = await analysis.adapt(STUB_PAGE, [{ ...rec, status: 'accepted' }]);
+          pageCss[rec.id] = adaptation.injectedCss;
+        } catch (error) {
+          console.warn(`The CSS for "${rec.type}" could not be built, so it is left out:`, error);
+        }
       }),
     );
 
