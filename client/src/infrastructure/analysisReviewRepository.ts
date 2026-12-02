@@ -80,12 +80,17 @@ const fetchText = async (url: string): Promise<string> => {
 /**
  * The `src` of the frame that holds a captured lesson, such as "frames/f0.html", or null if the page has none.
  * The capture tool copies embedded lessons next to the page, and the lesson is what the backend should read.
+ *
+ * Only the learning-activity lesson (the frame with id "la_iframe", as in lessonFrame.js on the server)
+ * counts. Course pages embed many lesson previews and other pages embed widgets; those pages are reviewed
+ * as themselves, not as whichever embed happens to come first.
  */
 export function findLessonFrame(pageHtml: string): string | null {
   const frame = new DOMParser()
     .parseFromString(pageHtml, 'text/html')
-    .querySelector('iframe[src^="frames/"]');
-  return frame?.getAttribute('src') ?? null;
+    .querySelector('iframe#la_iframe[src^="frames/"]');
+  const src = frame?.getAttribute('src') ?? null;
+  return src && /^frames\/f\d+\.html$/.test(src) ? src : null;
 }
 
 /**

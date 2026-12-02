@@ -6,6 +6,7 @@ import {
   ANALYSIS_UNAVAILABLE_NOTE,
   LAYOUT_UNCHECKED_NOTE,
   createAnalysisReviewRepository,
+  findLessonFrame,
   MODEL_UNAVAILABLE_NOTE,
 } from './analysisReviewRepository';
 
@@ -224,5 +225,22 @@ describe('createAnalysisReviewRepository', () => {
       expect(version.note).toContain(ANALYSIS_UNAVAILABLE_NOTE);
       expect(version.note).not.toContain('ECONNREFUSED');
     }
+  });
+});
+
+describe('findLessonFrame', () => {
+  it('finds the learning activity lesson', () => {
+    expect(findLessonFrame('<iframe id="la_iframe" src="frames/f0.html"></iframe>')).toBe('frames/f0.html');
+  });
+
+  it("does not take a course page's first lesson preview for the page", () => {
+    const coursePage = `
+      <iframe id="u1_l1_iframe" src="frames/f0.html"></iframe>
+      <iframe id="u1_l2_iframe" src="frames/f1.html"></iframe>`;
+    expect(findLessonFrame(coursePage)).toBeNull();
+  });
+
+  it('ignores a lesson frame that points anywhere but the copied frames', () => {
+    expect(findLessonFrame('<iframe id="la_iframe" src="frames/../../x.html"></iframe>')).toBeNull();
   });
 });
