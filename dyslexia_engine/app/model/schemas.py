@@ -71,3 +71,8 @@ class Level2ApplyResult(BaseModel):
     blocks: list[TextBlock]
     applied: list[str]
     skipped: list[SkippedRec]
+
+class Level3ApplyResult(BaseModel):
+    html: str
+    applied: list[str]
+    skipped: list[SkippedRec]
