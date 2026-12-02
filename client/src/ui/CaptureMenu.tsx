@@ -21,8 +21,16 @@ function CaptureProgressView({
   onPageChange: (page: ReviewedPage) => void;
 }) {
   const [showLog, setShowLog] = useState(false);
-  const steps = captureSteps(progress);
-  if (steps.length === 0) return null;
+  // A link the server turned down never started, so there are no steps to show, only the reason.
+  const neverStarted = progress.status === 'error' && progress.log.length === 0;
+  const steps = neverStarted ? [] : captureSteps(progress);
+  if (steps.length === 0) {
+    return progress.error ? (
+      <p className="error" role="alert">
+        {progress.error}
+      </p>
+    ) : null;
+  }
 
   return (
     <div className="capture-progress">
