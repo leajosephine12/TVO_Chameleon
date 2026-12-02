@@ -44,7 +44,13 @@ export function ReviewWorkspace({ repository, captureGateway, samplePage }: Prop
     if (currentPageUrl.current === pageUrlWhenCaptureStarted.current) setPage(captured);
     else setCapturedPageToOpen(captured);
   }, []);
-  const { captures, serverReachable, progress, startCapture } = useCaptures(captureGateway, onCaptured);
+  const {
+    captures,
+    serverReachable,
+    progress,
+    startCapture,
+    refresh: refreshCaptures,
+  } = useCaptures(captureGateway, onCaptured);
   const startCaptureFromHere = (url: string) => {
     pageUrlWhenCaptureStarted.current = page.url;
     setCapturedPageToOpen(null);
@@ -94,10 +100,27 @@ export function ReviewWorkspace({ repository, captureGateway, samplePage }: Prop
     [lessonTabs, page.url],
   );
 
+  // The page picker and capture button, so a reviewer can always move to another page, even when this one failed.
+  const pageControls = (
+    <>
+      <PagePicker samplePage={samplePage} page={page} captures={captures} onPageChange={setPage} />
+      <CaptureMenu
+        serverReachable={serverReachable}
+        progress={progress}
+        onCapture={startCaptureFromHere}
+        onOpen={refreshCaptures}
+        onPageChange={setPage}
+        capturedPageToOpen={capturedPageToOpen?.url === page.url ? null : capturedPageToOpen}
+      />
+    </>
+  );
+
   if (!session || !version) {
     return (
       <div className="app">
-        <AppHeader viewAs={viewAs} onViewAsChange={setViewAs} />
+        <AppHeader viewAs={viewAs} onViewAsChange={setViewAs}>
+          {pageControls}
+        </AppHeader>
         <p className={error ? 'load-message error' : 'load-message'} role={error ? 'alert' : 'status'}>
           {error ?? 'Loading the review…'}
         </p>
@@ -117,20 +140,7 @@ export function ReviewWorkspace({ repository, captureGateway, samplePage }: Prop
   return (
     <div className="app">
       <AppHeader viewAs={viewAs} onViewAsChange={setViewAs}>
-        {isVisitor ? (
-          <span className="visitor-note">Previewing what visitors see</span>
-        ) : (
-          <>
-            <PagePicker samplePage={samplePage} page={page} captures={captures} onPageChange={setPage} />
-            <CaptureMenu
-              serverReachable={serverReachable}
-              progress={progress}
-              onCapture={startCaptureFromHere}
-              onPageChange={setPage}
-              capturedPageToOpen={capturedPageToOpen?.url === page.url ? null : capturedPageToOpen}
-            />
-          </>
-        )}
+        {isVisitor ? <span className="visitor-note">Previewing what visitors see</span> : pageControls}
       </AppHeader>
       <main className={isVisitor ? 'workspace workspace-visitor' : 'workspace'}>
         <PagePreview

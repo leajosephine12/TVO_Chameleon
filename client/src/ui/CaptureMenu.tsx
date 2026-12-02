@@ -72,6 +72,8 @@ interface Props {
   serverReachable: boolean;
   progress: CaptureProgress;
   onCapture: (url: string) => void;
+  /** Called when the pop-up opens, to check the capture server again (it may have been started since). */
+  onOpen: () => void;
   onPageChange: (page: ReviewedPage) => void;
   /** A page that finished capturing after the reviewer moved on, offered here instead of opened. */
   capturedPageToOpen: ReviewedPage | null;
@@ -85,6 +87,7 @@ export function CaptureMenu({
   serverReachable,
   progress,
   onCapture,
+  onOpen,
   onPageChange,
   capturedPageToOpen,
 }: Props) {
@@ -127,7 +130,10 @@ export function CaptureMenu({
         className="capture-open-button"
         aria-expanded={isOpen}
         aria-controls="capture-popover"
-        onClick={() => setIsOpen((open) => !open)}
+        onClick={() => {
+          if (!isOpen) onOpen();
+          setIsOpen(!isOpen);
+        }}
       >
         <svg
           aria-hidden="true"
@@ -159,13 +165,15 @@ export function CaptureMenu({
                 onChange={(e) => setUrl(e.target.value)}
               />
             </label>
-            <button type="submit" className="capture-button" disabled={running || !serverReachable}>
+            {/* Not disabled when the server looked down: it may be running now, and trying says so either way. */}
+            <button type="submit" className="capture-button" disabled={running}>
               Capture
             </button>
           </form>
           {!serverReachable && (
             <p className="capture-note">
-              The capture server is not running, so only the sample page is available.
+              The capture server did not answer, so only the sample page is available. Start it (npm start)
+              and try again.
             </p>
           )}
           <CaptureProgressView
