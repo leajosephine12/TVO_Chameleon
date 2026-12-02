@@ -15,6 +15,8 @@ page HTML
   -> select()         page budget and no-overlap rule
   -> preview.py       the renderer builds what each change looks like on the page
   -> recommend.py     Recommendation objects for the review UI (status "pending")
+  -> advice.py        read-only cards for findings no change can fix (no model)
+  -> vision.py        read-only cards from the screenshot (a second model call, only with A11Y_VISION=1)
 reviewer accepts or denies
   -> service.apply_general   the accepted typed changes, applied by the renderer
 ```
@@ -24,7 +26,7 @@ change) and `preview_html` or `preview_css`. A dyslexia recommendation is still 
 
 ## What code decides without the model
 
-Text size (L3), line spacing and justified text (L2) and line length (L1): the fix is the threshold itself, so
+Text size (L3), line spacing, paragraph spacing and justified text (L2) and line length (L1): the fix is the threshold itself, so
 `computed.py` writes the CSS. These go through the same guardrails and apply path, are merged into one
 recommendation per block, and are still returned when the model step fails.
 
@@ -39,21 +41,28 @@ The model answers with a **typed change**: a closed list defined in
 | `split_paragraph` | Same words, cut into shorter paragraphs |
 | `text_to_list`, `split_into_steps` | Turn text into a list or numbered steps |
 | `split_list` | One long list becomes several lists under headings |
+| `split_list_item` | One list item with several sentences becomes several items, same words |
+| `add_image_label` | A visible label after an icon that has no text next to it |
 | `add_section_heading`, `add_heading_before` | Put a heading where one is missing |
 | `set_link_text`, `set_button_label`, `add_button_label`, `set_alt_text` | Specific labels and descriptions |
 | `explain_term` | Wrap a term in `<abbr title="...">` (visible text unchanged) |
 | `stop_autoplay` | Remove autoplay and show the controls |
 | `set_style` | A short list of safe CSS properties, with checked values |
 
-## Metrics covered (25)
+## Metrics covered (34 with a fix, 10 as advice)
 
 `policy.py` is the one table that says which metric may be fixed with which change, where, and how many times.
 Thresholds always come from `accessibility_engine` (the metrics PDF), never from this package.
 
-- **Measured by code:** T1 T2 T3 T4 T7 T8, S1 S2 S3 S5, J5 J11 J12 J14, N8, L1 L2 L3 L4 L12, M1
-- **Judged by the model itself** (no code finding; labelled "model judgement"): T9 S4 S6 J15
-- **Not covered, on purpose:** metrics with no safe typed change (N1 to N7, N9 to N11, J1 to J4, J6 to J10, J13,
-  T5, T10, T11, S7, L5 to L11, M2, M3), report-only T6, and the metrics that need other pages (crawl, issue #17).
+- **Measured by code, fixed with a typed change:** T1 T2 T3 T4 T6 T7 T8, S1 S2 S3 S5, J4 J5 J9 J11 J12 J14, N8,
+  L1 L2 L3 L4 L11 L12, M1
+- **Judged by the model itself** (no code finding; labelled "model judgement"): T5 T9 S4 S6 J15 in prose, and
+  S7 J1 J2 J3 on headings (each heading is shown with the start of its section)
+- **Advice only** (`advice: true`, no `change`, nothing is applied): N1 N2 N3 N6 N7 L6 M2 and a menu nested too deep
+  (N8) from code; J10 N11 L5 from the screenshot. These need navigation, layout or artwork the page does not have.
+- **Not covered:** L7 to L10, T10, N10, and the metrics that need other pages (crawl, issue #17).
+
+`docs/metrics-map.md` has the status of every metric and what is only partly done.
 
 ## The guardrails
 
@@ -67,7 +76,7 @@ and every one has a test in `backend/tests/` that fails when the check is remove
 | 3 | scope | It is aimed at the finding's own block (or a listed block for page-wide findings) |
 | 4 | quotes_exact | Quoted text is copied exactly from the live block |
 | 5 | facts_preserved | No number or name is lost or invented, no content dropped |
-| 6 | rewrite_size | A rewrite is not a deletion, and T3/T4 rewrite the flagged sentence |
+| 6 | rewrite_size | A rewrite is not a deletion, T3/T4 rewrite the flagged sentence, and a heading rewrite replaces the whole heading with a specific one of at most 8 words |
 | 7 | label_quality | Link text, button labels, alt text and headings are specific and not on the stoplists |
 | 8 | css_policy | CSS values sit inside the metric's threshold, only the metric's properties |
 | 9 | rationale_numbers | Numbers in the rationale are copied from the findings |
@@ -94,6 +103,7 @@ reported in `guardrails.rejected` of the `/analyze_general` response with its re
 | `A11Y_MAX_FINDINGS` | 20 | Most findings shown to the model |
 | `A11Y_JUDGEMENT` | 1 | Set to 0 to skip the model's own judgement checks (shorter prompt, faster) |
 | `A11Y_JUDGEMENT_BLOCKS` | 12 | Most prose blocks shown for judgement checks |
+| `A11Y_VISION` | (off) | Set to 1 to send the screenshot to the model for J10 N11 L5. Needs a model that takes images and a rendered page |
 
 With `MODEL_MOCK=1` a rule-based stand-in (`standin.py`) answers in place of a model, so tests, CI and a demo without
 a model run the same pipeline, guardrails included. It is not the product.
@@ -103,7 +113,7 @@ a model run the same pipeline, guardrails included. It is not the product.
 ```python
 from genui import analyze_general, apply_general
 
-result = analyze_general(html)               # {"recommendations": [...], "findings": [...], "guardrails": {...}, "model_error": ...}
+result = analyze_general(html)               # {"recommendations": [...], "findings": [...], "guardrails": {...}, "model_error": ..., "vision_error": ...}
 adapted = apply_general(html, accepted)      # {"adapted_html", "applied", "skipped", "skipped_reasons"}
 ```
 
@@ -111,7 +121,9 @@ Tests: `cd backend && MODEL_MOCK=1 uv run pytest tests`.
 
 ## Limits
 
-- Layout metrics (L1 to L4, L12) need the rendered page (`render: true`, Playwright). CSS is checked against the
+- Advice cards and the screenshot judgements skip the guardrails: they change nothing, so there is nothing to
+  apply or measure again. Their title and advice come from code; only a screenshot observation is the model's words.
+- Layout metrics (L1 to L4, L6, L12) need the rendered page (`render: true`, Playwright). CSS is checked against the
   threshold, not measured again, because there is no browser in the loop.
 - The re-measure gate uses the same heuristics as the metrics (sentence splitting, conjunction list), so a fix is
   judged by the same rules that found the problem.
