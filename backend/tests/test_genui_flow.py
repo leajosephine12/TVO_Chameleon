@@ -274,6 +274,40 @@ def test_no_screenshot_means_no_vision_call_and_a_failing_one_costs_nothing_else
     assert out["vision_error"] == "Model server returned HTTP 400." and len([r for r in out["recommendations"] if not r.advice]) == 8
 
 
+def test_the_page_shows_one_change_of_each_kind_before_a_second_of_any():
+    links = "".join(f'<p><a href="/guides/topic-{i}.html">click here</a> for topic {i}.</p>' for i in range(1, 4))
+    html = f"<h1>Saving money</h1><p>{LONG}</p>{links}<ul><li>What did you see? What did you hear?</li></ul>"
+    model = FakeModel(reply(
+        *[p("J5", f"a-{i}", {"action": "set_link_text", "text": f"Read about topic {i}"}, "high") for i in range(1, 4)],
+        p("T3", "p-1", {"action": "replace_text", "original": LONG, "value": GOOD_REWRITE}),
+        p("S5", "li-1", {"action": "split_list_item", "items": ["What did you see?", "What did you hear?"]}),
+    ))
+    order = [r.type for r in plan(model, html).recommendations]
+    # One J5 (high), then structure before wording at the same severity, and only then the other two J5.
+    assert order == ["J5", "S5", "T3", "J5", "J5"]
+    assert [r.type for r in plan(model, html, max_changes=3).recommendations] == ["J5", "S5", "T3"]
+
+
+def test_blocks_with_the_same_layout_problem_share_one_card_that_applies_to_all_of_them():
+    html = "<p>One short paragraph.</p><p>Another short one.</p><p>A third one here.</p><p>Small print.</p>"
+    cramped = {"line_height": 1.2, "text_align": "left"}
+    rendered = {"findings": [_layout("L2", f"p-{i}", cramped) for i in (1, 2, 3)] + [_layout("L3", "p-4", {"font_size_px": 12.0})]}
+    out = analyze_general(html, rendered=rendered, config=REAL, caller=FakeModel(reply()), judgement=False)
+    spacing, small = [r for r in out["recommendations"] if not r.advice]
+    assert (spacing.type, spacing.block_id, [c["block_id"] for c in spacing.more_changes]) == ("L2", "p-1", ["p-2", "p-3"])
+    assert "Applies to 3 text blocks." in spacing.rationale and small.more_changes == []
+    edited = spacing.model_copy(update={"status": "edited", "suggestion": "line-height: 1.8"})
+    applied = apply_general(html, [edited, small])
+    assert applied["applied"] == [spacing.id] and applied["skipped"] == []
+    assert applied["adapted_html"].count('style="line-height: 1.8"') == 3 and "font-size" not in applied["adapted_html"]
+
+
+def test_the_models_changes_come_before_the_layout_cards():
+    rendered = {"findings": [_layout("L3", "p-1", {"font_size_px": 12.0})]}
+    out = analyze_general(HTML, rendered=rendered, config=REAL, caller=FakeModel(reply(GOOD[2])), judgement=False)
+    assert [r.type for r in out["recommendations"] if not r.advice] == ["J5", "L3"]
+
+
 def test_without_a_model_the_stand_in_goes_through_the_same_guardrails():
     findings = measure(HTML, uncapped=True)
     result = plan_changes(HTML, findings, config=MOCK, judgement=False)
@@ -367,7 +401,7 @@ def test_extra_keys_a_model_adds_to_a_change_do_not_cost_the_proposal():
                              "expected_original": LONG, "block_id": "p-1", "note": "shorter"})
     padded_label = p("J5", "a-1", {"action": "set_link_text", "text": "Read the budget guide", "level": 2, "why": "clear"})
     result = plan(FakeModel(reply(padded, padded_label)))
-    assert [r.type for r in result.recommendations] == ["T3", "J5"] and result.rejected == []
+    assert [r.type for r in result.recommendations] == ["J5", "T3"] and result.rejected == []  # the label before the rewrite
 
 
 def test_a_reply_that_is_cut_off_still_gives_the_proposals_that_arrived_whole(caplog):

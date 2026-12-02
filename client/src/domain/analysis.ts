@@ -24,6 +24,8 @@ export interface Recommendation {
   preview_html?: string | null;
   /** CSS declarations for the block, for a style change such as "font-size: 16px; line-height: 1.5". */
   preview_css?: string | null;
+  /** The other blocks a card covers, when one layout fix applies to several. The first is `block_id`. */
+  more_changes?: { block_id: string }[];
   /** True for something that was measured but cannot be changed for the reader, such as a missing breadcrumb. */
   advice?: boolean;
 }

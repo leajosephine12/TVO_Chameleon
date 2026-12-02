@@ -27,8 +27,9 @@ change) and `preview_html` or `preview_css`. A dyslexia recommendation is still 
 ## What code decides without the model
 
 Text size (L3), line spacing, paragraph spacing and justified text (L2) and line length (L1): the fix is the threshold itself, so
-`computed.py` writes the CSS. These go through the same guardrails and apply path, are merged into one
-recommendation per block, and are still returned when the model step fails.
+`computed.py` writes the CSS. These go through the same guardrails and apply path and are still returned when the
+model step fails. Blocks that need the same CSS share one card (`change` for the first block, `more_changes` for the
+rest), so a page with forty cramped paragraphs gets one layout card, listed after the model's changes.
 
 ## What the model can change
 
@@ -84,7 +85,7 @@ and every one has a test in `backend/tests/` that fails when the check is remove
 | 11 | improves_metric | The page is measured again with the same code: the finding is gone, or its score is lower |
 | 12 | no_regression | Measured again: no other metric gets worse |
 | 13 | plain_text_only | (schema) No HTML, closed action list, closed CSS list |
-| 14 | budget | At most `A11Y_MAX_CHANGES` changes per page, and the policy's limit per metric, strongest first |
+| 14 | budget | At most `A11Y_MAX_CHANGES` changes per page, and the policy's limit per metric. One change of each metric before a second of any; then by the model's severity, then structure before labels before wording before CSS (`ACTION_RANK` in `policy.py`), then the PDF's tier |
 | 15 | no_overlap | No two changes on the same block, or on a block and its parent |
 
 The evidence line on each card is built from the finding (metric, what was measured, the limit, the named source),

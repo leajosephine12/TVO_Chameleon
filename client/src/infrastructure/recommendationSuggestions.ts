@@ -205,7 +205,11 @@ export function suggestionsFromGeneralRecommendations(
       ];
     }
     // A page-wide style (too many fonts) has no block: it goes on the body, where the backend applies it.
-    const selector = rec.block_id === 'page' && rec.preview_css ? 'body' : block?.selector;
+    // A layout fix shared by several blocks is one card: its CSS and its outline go on all of them.
+    const others = (rec.more_changes ?? []).flatMap((change) => blocks[change.block_id] ?? []);
+    const covered = block ? [block, ...others] : [];
+    const selector =
+      rec.block_id === 'page' && rec.preview_css ? 'body' : covered.map((b) => b.selector).join(', ');
     if (!selector) return [];
     const patch: Patch | null = rec.preview_css
       ? { kind: 'css', css: `${selector} { ${important(rec.preview_css)} }` }
@@ -217,6 +221,13 @@ export function suggestionsFromGeneralRecommendations(
       {
         ...toSuggestion(rec, patch, block),
         ...(block ? {} : { location: 'Whole page' }),
+        ...(others.length > 0 && {
+          location: `${covered.length} text blocks`,
+          excerpt: undefined,
+          targetSelector: selector,
+          // Blocks in different lesson tabs cannot be shown together, so the card counts as whole-page.
+          tabId: covered.every((b) => b.tabId === block?.tabId) ? (block?.tabId ?? null) : null,
+        }),
         title: rec.title ?? 'Suggested change',
         category: CATEGORIES.find((category) => category === rec.category) ?? 'reading',
         whatWouldChange:

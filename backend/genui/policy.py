@@ -131,5 +131,16 @@ FORMULA_KEYS = {"T1": "flesch_kincaid_grade", "T2": "dale_chall", "T7": "rare_pc
 # Metrics whose rewrite replaces a whole heading (the heading judgements, and J4 on the main heading).
 HEADING_REWRITES = tuple(m for m, p in POLICY.items() if p.scope == "heading") + ("J4",)
 
+# How much a reader notices a change. Selection breaks ties with it (before the PDF's tier), so a page's budget
+# goes to changes of structure and labels before it goes to one more reworded sentence.
+ACTION_RANK = {
+    **dict.fromkeys(("split_into_steps", "text_to_list", "split_list", "split_list_item", "split_paragraph",
+                     "add_section_heading", "add_heading_before"), 0),  # structure
+    **dict.fromkeys(("set_link_text", "set_button_label", "add_button_label", "add_image_label", "set_alt_text",
+                     "explain_term", "stop_autoplay"), 1),  # labels and controls
+    "replace_text": 2,  # wording
+    "set_style": 3,  # layout
+}
+
 # Report-only or unsupported metrics never reach the model.
 TIER_ORDER = {"C": 0, "D": 1, "E": 2, "F": 3}

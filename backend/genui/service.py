@@ -54,7 +54,8 @@ def analyze_general(html: str, url: str | None = None, rendered: dict | None = N
     try:
         for_model = [f for f in findings if f["metric_id"] not in COMPUTED_METRICS]
         plan = plan_changes(html, for_model, **{"start_id": len(recommendations) + 1, **plan_options})
-        recommendations, report = recommendations + plan.recommendations, plan.report()
+        # The model's changes first: a reviewer should meet a list or a heading before the page's line spacing.
+        recommendations, report = plan.recommendations + recommendations, plan.report()
         report["rejected"] = computed_rejected + report["rejected"]
     except MODEL_ERRORS as e:
         model_error = str(e)  # the measured findings still ship; the UI can say the model step failed
@@ -104,16 +105,18 @@ def apply_general(html: str, recs: list[A11yRecommendation]) -> dict:
             reasons[rec.id] = why_not
             continue
         try:
-            change = _CHANGE.validate_python(stored)
-            AdaptedUISpec(changes=[*changes, change])  # the one-change-per-block rules
+            # A card that covers several blocks carries the same change for each; an edit applies to all of them.
+            mine = [_CHANGE.validate_python({**more, **({"value": stored["value"]} if "value" in stored else {})})
+                    for more in [stored, *rec.more_changes]]
+            AdaptedUISpec(changes=[*changes, *mine])  # the one-change-per-block rules
         except ValidationError as e:
             first = e.errors()[0]
             reasons[rec.id] = f"it does not fit the page change it becomes ({first['msg']})."
             continue
-        changes.append(change)
-        owners.append(rec.id)
+        changes += mine
+        owners += [rec.id] * len(mine)
     result = apply_adapted_spec(html, AdaptedUISpec(changes=changes))
     for i, reason in result.skipped.items():
         reasons[owners[i]] = reason
-    applied = [owner for i, owner in enumerate(owners) if i not in result.skipped]
+    applied = [owner for owner in dict.fromkeys(owners) if owner not in reasons]
     return {"adapted_html": result.html, "applied": applied, "skipped": list(reasons), "skipped_reasons": reasons}

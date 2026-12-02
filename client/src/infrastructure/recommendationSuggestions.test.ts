@@ -207,6 +207,18 @@ describe('general accessibility recommendations', () => {
     ]);
     expect(pageWide.location).toBe('Whole page');
 
+    const [shared] = suggestionsFromGeneralRecommendations(
+      [recommendation({ type: 'L2', preview_css: 'line-height: 1.5', more_changes: [{ block_id: 'p-9' }] })],
+      { ...blocks, 'p-9': { ...blocks['p-1'], selector: '[data-cid="z"]' } },
+    );
+    expect(shared.patches).toEqual([
+      { kind: 'css', css: '[data-cid="a"], [data-cid="z"] { line-height: 1.5 !important; }' },
+    ]);
+    expect(shared).toMatchObject({
+      location: '2 text blocks',
+      targetSelector: '[data-cid="a"], [data-cid="z"]',
+    });
+
     const [advice] = suggestionsFromGeneralRecommendations(
       [recommendation({ type: 'N6', block_id: 'page', title: 'More than one main menu', advice: true })],
       blocks,

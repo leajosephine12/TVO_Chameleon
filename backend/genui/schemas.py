@@ -60,4 +60,5 @@ class A11yRecommendation(Recommendation):
     change: dict | None = Field(default=None, description="The typed page change (a GenUI spec change)")
     preview_html: str | None = Field(default=None, description="What replaces the block on the page, built by the renderer")
     preview_css: str | None = Field(default=None, description="CSS declarations for a set_style change")
+    more_changes: list[dict] = Field(default_factory=list, description="The same change on other blocks, for a card that covers several (layout fixes)")
     advice: bool = Field(default=False, description="Read-only: something measured that no typed change can fix (advice.py)")

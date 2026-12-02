@@ -16,7 +16,7 @@ The checks are independent and listed in PROPOSAL_CHECKS, so the README can stat
     11 improves_metric     re-measure the changed page: the finding is gone (or its score lower)
     12 no_regression       re-measure: no other metric gets worse
     13 plain_text_only     (spec) no HTML, a closed list of actions, a closed list of CSS properties and values
-    14 budget              at most N changes per page and M per metric, strongest first
+    14 budget              at most N changes per page and M per metric; one of each metric first, then strongest
     15 no_overlap          no two changes touch the same block, or a block and its parent
 
 13 is enforced by the schema in dyslexia_engine/app/model/adapted_ui_spec.py; 14 and 15 work across proposals (select()).
@@ -33,7 +33,7 @@ from pydantic import ValidationError
 
 from .context import Context
 from .measure import measure
-from .policy import FORMULA_KEYS, HEADING_REWRITES, JUDGEMENT_SCOPES, MAX_CHANGES, POLICY, TIER_ORDER
+from .policy import ACTION_RANK, FORMULA_KEYS, HEADING_REWRITES, JUDGEMENT_SCOPES, MAX_CHANGES, POLICY, TIER_ORDER
 from .schemas import Proposal, RewriteText
 
 _SEVERITY_RANK = {"high": 0, "medium": 1, "low": 2}
@@ -396,14 +396,21 @@ def _overlaps(a, b) -> bool:
 
 
 def select(accepted: list[tuple[Proposal, object]], ctx: Context, max_changes: int = MAX_CHANGES):
-    """Apply the page budget: strongest first, at most max_changes in all, at most the policy's per metric,
-    and no two changes on the same block or on a block and its parent. Returns (kept, dropped [(proposal, reason)])."""
+    """Apply the page budget: one change of each metric before a second of any, strongest first; at most max_changes
+    in all, at most the policy's per metric, and no two changes on the same block or on a block and its parent.
+    Returns (kept in that order, dropped [(proposal, reason)])."""
     def strength(item):
-        p = item[0]
+        p, change = item
         tier = next((f.get("tier", "F") for f in ctx.findings_for(p.metric_id)), "D")
-        return (_SEVERITY_RANK[p.severity], TIER_ORDER.get(tier, 9))
+        return (_SEVERITY_RANK[p.severity], ACTION_RANK.get(change.action, 9), TIER_ORDER.get(tier, 9))
 
     ordered = sorted(accepted, key=strength)  # sorted() is stable, so ties keep the model's order
+    # Take turns between metrics, so twelve long sentences cannot use up the page before a list or a heading is seen.
+    seen, turn = Counter(), {}
+    for p, _ in ordered:
+        seen[p.metric_id] += 1
+        turn[id(p)] = seen[p.metric_id]
+    ordered.sort(key=lambda item: turn[id(item[0])])
     kept, dropped, per_metric, occupied = [], [], Counter(), []
     for p, change in ordered:
         tag = ctx.index[p.block_id] if p.block_id in ctx.index else ctx.soup
@@ -418,6 +425,4 @@ def select(accepted: list[tuple[Proposal, object]], ctx: Context, max_changes: i
             per_metric[p.metric_id] += 1
             if p.block_id != "page":
                 occupied.append(tag)
-    order = {id(p): i for i, (p, _) in enumerate(accepted)}
-    kept.sort(key=lambda item: order[id(item[0])])
     return kept, dropped
