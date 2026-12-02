@@ -30,7 +30,7 @@ class MetricPolicy:
     category: str  # reading | cognitive | wcag (the review panel's filter)
     actions: tuple[str, ...]  # the typed changes allowed for this metric, nothing else
     max_changes: int  # per page
-    scope: str  # block: the finding's own block | anchor: a listed block (page-wide finding) | term: a block holding the term | judgement: a listed prose block
+    scope: str  # block: the finding's own block | anchor: a listed block (page-wide finding) | term: a block holding the term | judgement: a listed prose block | heading: a listed heading (also a judgement)
     guidance: str  # one line of what a good fix looks like
 
 
@@ -48,6 +48,8 @@ POLICY: dict[str, MetricPolicy] = {
                        f"Cut the sentence into shorter ones of at most {_t('T3', 'max_words')} words (ideal {_t('T3', 'ideal')})."),
     "T4": MetricPolicy("Sentence chains clauses", "reading", ("replace_text",), 3, "block",
                        f"Split the sentence so each has at most {_t('T4', 'max_conjunctions')} conjunctions."),
+    "T5": MetricPolicy("Sentence nests clauses", "reading", ("replace_text",), 2, "judgement",
+                       "Rewrite the sentence as shorter ones with at most one subordinate clause each."),
     "T7": MetricPolicy("Rare words", "reading", ("replace_text",), 3, "block",
                        "Replace the rare words in one sentence with familiar ones; keep names."),
     "T8": MetricPolicy("Abbreviation is never explained", "reading", ("explain_term",), 3, "term",
@@ -67,7 +69,15 @@ POLICY: dict[str, MetricPolicy] = {
                        f"Cut it into lists under short headings, at most {_t('S5', 'max_items')} items each."),
     "S6": MetricPolicy("Step packs several actions", "cognitive", ("split_into_steps",), 2, "judgement",
                        "Split into numbered steps with one action each."),
+    "S7": MetricPolicy("Heading hides its key word", "cognitive", ("replace_text",), 2, "heading",
+                       "Reorder the heading so its key word is in the first two words. Keep the same words where you can."),
     # --- judgement of wording and labels ---
+    "J1": MetricPolicy("Headings are too alike", "cognitive", ("replace_text",), 2, "heading",
+                       "Rewrite one of the headings so it names what is different about its section."),
+    "J2": MetricPolicy("Heading is generic", "cognitive", ("replace_text",), 2, "heading",
+                       "Name the topic of the section in at most 8 words."),
+    "J3": MetricPolicy("Heading does not match its section", "cognitive", ("replace_text",), 2, "heading",
+                       "Name what the section is actually about, in at most 8 words, using words from the section."),
     "J5": MetricPolicy("Link text says nothing", "wcag", ("set_link_text",), 4, "block",
                        "Say where the link goes or what it does, in a few words."),
     "J11": MetricPolicy("Icon has no text", "wcag", ("add_button_label",), 4, "block",
@@ -101,7 +111,8 @@ if NO_LIMITS:
     POLICY = {metric: replace(policy, max_changes=UNLIMITED) for metric, policy in POLICY.items()}
 
 # Metrics the model may raise itself (accessibility_engine.judgement.TEXT_JUDGEMENT), each labelled 'model judgement'.
-JUDGEMENT_METRICS = tuple(m for m, p in POLICY.items() if p.scope == "judgement")
+JUDGEMENT_SCOPES = ("judgement", "heading")
+JUDGEMENT_METRICS = tuple(m for m, p in POLICY.items() if p.scope in JUDGEMENT_SCOPES)
 
 # Metrics measured by formula: a fix must lower the number (a sentence rewrite rarely reaches the target outright).
 FORMULA_KEYS = {"T1": "flesch_kincaid_grade", "T2": "dale_chall", "T7": "rare_pct"}

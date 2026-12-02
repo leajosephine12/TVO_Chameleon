@@ -139,6 +139,38 @@ def test_judgement_checks_are_the_models_own_and_labelled_as_such():
     assert outside.recommendations == [] and "listed prose blocks" in outside.rejected[0]["reasons"][0]
 
 
+def test_heading_judgements_rewrite_a_whole_heading_and_only_a_heading():
+    html = ("<h1>Fractions</h1><h2>Introduction</h2>"
+            "<p>A fraction names a part of a whole thing, such as one half of an apple or a quarter of a pie.</p>"
+            "<h2>Activity 4</h2><p>Draw three shapes and shade one half of each shape with a pencil or a crayon.</p>")
+    findings = measure(html, uncapped=True)
+
+    def run(metric, block, original, value):
+        change = {"action": "replace_text", "original": original, "value": value}
+        return plan_changes(html, findings, config=REAL, caller=FakeModel(reply(p(metric, block, change))), judgement=True, max_retries=0)
+
+    good = run("J2", "h2-1", "Introduction", "What a fraction is")
+    assert [(r.type, r.block_id, r.suggestion) for r in good.recommendations] == [("J2", "h2-1", "What a fraction is")]
+    assert good.recommendations[0].evidence.startswith("model judgement / J2")
+    assert "<h2>What a fraction is</h2>" in apply_general(html, accept(good.recommendations, good.recommendations[0].id))["adapted_html"]
+
+    reason = lambda result: result.rejected[0]["reasons"][0]
+    assert "listed headings" in reason(run("J2", "p-1", "A fraction", "One fraction"))
+    assert "not be generic" in reason(run("J2", "h2-1", "Introduction", "Overview"))
+    assert "whole heading" in reason(run("S7", "h2-2", "Activity", "Shading activity"))
+    assert "lost number" in reason(run("J3", "h2-2", "Activity 4", "Shade one half"))
+    assert run("J3", "h2-2", "Activity 4", "Activity 4: shade one half").recommendations[0].type == "J3"
+
+
+def test_the_model_is_shown_each_heading_with_the_start_of_its_section():
+    html = "<h2>Introduction</h2><p>A fraction names a part of a whole.</p><h2>More</h2><p>Halves and quarters.</p>"
+    model = FakeModel(reply())
+    plan_changes(html, measure(html, uncapped=True), config=REAL, caller=model, judgement=True)
+    prompt = model.calls[0][0]["content"] + model.calls[0][1]["content"]
+    assert "[J3]" in prompt and '"heading_blocks"' in prompt
+    assert "A fraction names a part of a whole." in prompt and "Halves and quarters." in prompt
+
+
 def test_without_a_model_the_stand_in_goes_through_the_same_guardrails():
     findings = measure(HTML, uncapped=True)
     result = plan_changes(HTML, findings, config=MOCK, judgement=False)

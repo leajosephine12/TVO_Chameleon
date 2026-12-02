@@ -33,7 +33,7 @@ from pydantic import ValidationError
 
 from .context import Context
 from .measure import measure
-from .policy import FORMULA_KEYS, MAX_CHANGES, POLICY, TIER_ORDER
+from .policy import FORMULA_KEYS, JUDGEMENT_SCOPES, MAX_CHANGES, POLICY, TIER_ORDER
 from .schemas import Proposal, RewriteText
 
 _SEVERITY_RANK = {"high": 0, "medium": 1, "low": 2}
@@ -117,6 +117,8 @@ def scope(p: Proposal, ctx: Context, change) -> list[str]:
         return [] if term in terms else [f"{p.metric_id}: 'term' must be an unexplained abbreviation that appears in block {block}."]
     if policy.scope == "judgement":
         return [] if block in ctx.judgement_blocks else [f"{p.metric_id} judgements must point at one of the listed prose blocks, not {block}."]
+    if policy.scope == "heading":
+        return [] if block in ctx.heading_blocks else [f"{p.metric_id} judgements must point at one of the listed headings, not {block}."]
     return []
 
 
@@ -138,6 +140,10 @@ def quotes_exact(p: Proposal, ctx: Context, change) -> list[str]:
 
 
 def facts_preserved(p: Proposal, ctx: Context, change) -> list[str]:
+    if isinstance(p.change, RewriteText) and POLICY[p.metric_id].scope == "heading":
+        # A heading is a label in Title Case, so capitals are not names here; its numbers ('Activity 4') still are facts.
+        lost = sorted(numbers_in(p.change.original) - numbers_in(p.change.value))
+        return [f"the heading lost number(s) {', '.join(lost)}. Keep every number."] if lost else []
     if isinstance(p.change, RewriteText):
         before, after = p.change.original, p.change.value
     elif _items_text(change):
@@ -165,6 +171,12 @@ def rewrite_size(p: Proposal, ctx: Context, change) -> list[str]:
     problems = []
     if value == original:
         problems.append("the rewrite is identical to the original.")
+    if POLICY[p.metric_id].scope == "heading":  # a whole new heading: the size rule below is for sentences
+        if original != _squash(ctx.text(p.block_id)):
+            problems.append("'original' must be the whole heading.")
+        if value.lower().strip(".:") in _GENERIC_HEADINGS or len(value.split()) > max(8, len(original.split())):
+            problems.append("a heading must name the topic in at most 8 words and not be generic.")
+        return problems
     ratio = len(value) / max(len(original), 1)
     if not 0.4 <= ratio <= 1.8:
         problems.append(f"the rewrite is {'much shorter' if ratio < 0.4 else 'much longer'} than the original; keep the same content.")
@@ -310,7 +322,7 @@ def _after(ctx: Context) -> list[dict]:
 def improves_metric(p: Proposal, ctx: Context, change) -> list[str]:
     """The re-measure gate: measure the changed page with the same code that found the problem."""
     metric = p.metric_id
-    if metric in _CSS_METRICS or POLICY[metric].scope == "judgement" or ctx.applied_html is None:
+    if metric in _CSS_METRICS or POLICY[metric].scope in JUDGEMENT_SCOPES or ctx.applied_html is None:
         return []  # CSS is checked by css_policy (no browser here); judgement metrics have no code measurement
     after = _after(ctx)
     before = ctx.baseline

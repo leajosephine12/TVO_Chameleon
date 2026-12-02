@@ -65,6 +65,7 @@ def _metric_lines(ctx: Context) -> tuple[str, set[str]]:
             "anchor": "before one of the blocks listed under 'anchors'",
             "term": "in one of the blocks listed for the term under 'terms'",
             "judgement": "in one of the 'judgement_blocks'",
+            "heading": "in one of the 'heading_blocks'",
         }[p.scope]
         lines.append(f"- [{m}] {p.title}: use {' or '.join(p.actions)}, {where}, at most {p.max_changes}. {p.guidance}")
     return "\n".join(lines), actions
@@ -77,7 +78,7 @@ def build_messages(ctx: Context, max_changes: int) -> list[dict]:
     if ctx.judgement:
         listed = "\n".join(f"- {m}: {text}" for m, text in ctx.judgement.items())
         judgement = (
-            "\n\nJudgement checks (no finding exists; you judge these yourself from 'judgement_blocks'). "
+            "\n\nJudgement checks (no finding exists; you judge these yourself from 'judgement_blocks' and 'heading_blocks'). "
             "Raise one only when you are confident, otherwise skip it:\n" + listed
         )
     system = (
@@ -91,5 +92,7 @@ def build_messages(ctx: Context, max_changes: int) -> list[dict]:
         data["terms"] = ctx.terms
     if ctx.judgement_blocks:
         data["judgement_blocks"] = ctx.judgement_blocks
+    if ctx.heading_blocks:
+        data["heading_blocks"] = ctx.heading_blocks
     user = f"Here is the data for the task.\n{quote_as_data(data)}\nReply with the JSON object only."
     return [{"role": "system", "content": system}, {"role": "user", "content": user}]
