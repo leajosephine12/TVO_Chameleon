@@ -1,11 +1,13 @@
 
-"""Apply a validated AdaptedUISpec to HTML without executing arbitrary HTML or DOM operations."""
+"""TVO_Chameleon/dyslexia_engine/app/model/level3_future/adapted_renderer.py
+
+Apply a validated AdaptedUISpec to HTML without executing arbitrary HTML or DOM operations."""
 import re
 from dataclasses import dataclass, field
 
 from bs4 import BeautifulSoup, NavigableString, Tag
 
-from ...levels.level1_representation import _index_blocks
+from ..levels.level1_representation import _index_blocks
 from .adapted_ui_spec import AdaptedUISpec
 
 _RICH_INLINE = {"a", "b", "strong", "i", "em", "u", "code", "mark", "abbr", "span", "svg"}
