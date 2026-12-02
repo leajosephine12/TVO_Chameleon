@@ -171,6 +171,29 @@ def test_the_model_is_shown_each_heading_with_the_start_of_its_section():
     assert "A fraction names a part of a whole." in prompt and "Halves and quarters." in prompt
 
 
+def _layout(metric, block, measured):
+    return {"metric_id": metric, "block_id": block, "measured": measured, "threshold": "t", "source": "s", "tier": "C", "detail": "d"}
+
+
+def test_a_tight_paragraph_gap_is_fixed_by_code_and_small_targets_and_fonts_reach_the_reviewer():
+    html = '<p>One short paragraph.</p><p>Another one. <a href="/x">More about saving</a></p>'
+    rendered = {"findings": [
+        _layout("L2", "p-1", {"line_height": 1.6, "text_align": "left", "paragraph_spacing": 0.7}),
+        _layout("L4", "a-1", {"rule_id": "target-size"}),
+        _layout("L12", "page", {"font_families": ["georgia", "verdana", "courier"], "text_colours": 4}),
+    ]}
+    model = FakeModel(reply(
+        p("L4", "a-1", {"action": "set_style", "value": "padding: 6px"}),
+        p("L12", "page", {"action": "set_style", "value": "font-family: Verdana, sans-serif"}),
+    ))
+    result = analyze_general(html, rendered=rendered, config=REAL, caller=model, judgement=False)
+    by_type = {r.type: r for r in result["recommendations"]}
+    assert by_type["L2"].preview_css == "margin-bottom: 2.40em" and "0.7 x line height" in by_type["L2"].original
+    assert by_type["L4"].block_id == "a-1" and by_type["L12"].block_id == "page"
+    out = apply_general(html, accept(result["recommendations"], *[r.id for r in result["recommendations"]]))
+    assert out["skipped"] == [] and 'style="padding: 6px"' in out["adapted_html"]
+
+
 def test_without_a_model_the_stand_in_goes_through_the_same_guardrails():
     findings = measure(HTML, uncapped=True)
     result = plan_changes(HTML, findings, config=MOCK, judgement=False)

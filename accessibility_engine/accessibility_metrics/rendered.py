@@ -1,7 +1,7 @@
 """Rendered-page half of the metrics map: layout metrics, axe-core, screenshot.
 
 One Playwright render serves everything: per-block computed styles (L1 L2 L3),
-reflow at 320px (L6), font-family count (L12), axe with target-size enabled
+reflow at 320px (L6), font-family and text-colour count (L12), axe with target-size enabled
 (WCAG baseline + L4), a full-page PNG for model call 2, and the rendered HTML.
 
     collect(url)          -> raw measurements + screenshot + html   (browser I/O)
@@ -22,6 +22,7 @@ _MEASURE_JS = """
   const counts = {};
   const blocks = [];
   const fonts = new Set();
+  const colours = new Set();
   for (const el of document.querySelectorAll('*')) {
     const tag = el.tagName.toLowerCase();
     counts[tag] = (counts[tag] || 0) + 1;
@@ -31,7 +32,13 @@ _MEASURE_JS = """
     const px = parseFloat(cs.fontSize);
     const lh = cs.lineHeight === 'normal' ? 1.2 : parseFloat(cs.lineHeight) / px;
     fonts.add(cs.fontFamily.split(',')[0].trim().toLowerCase());
+    colours.add(cs.color);
+    // Paragraph spacing: the gap to the next paragraph, as a multiple of this one's line height (L2).
+    const next = el.nextElementSibling;
+    const gap = tag === 'p' && next && next.tagName === 'P'
+      ? (next.getBoundingClientRect().top - el.getBoundingClientRect().bottom) / (lh * px) : null;
     blocks.push({
+      ...(gap === null ? {} : { paragraph_spacing: Math.round(gap * 100) / 100 }),
       block_id: tag + '-' + counts[tag],
       kind: tag,
       font_size_px: Math.round(px * 10) / 10,
@@ -40,7 +47,27 @@ _MEASURE_JS = """
       text_align: cs.textAlign,
     });
   }
-  return { blocks, font_families: [...fonts] };
+  return { blocks, font_families: [...fonts], text_colours: colours.size };
+}
+"""
+
+
+# Axe names an element by CSS selector; block_ids are the same elements in the "<tag>-<n>" convention.
+_AXE_JS = """
+async () => {
+  const blockId = (target) => {
+    try {
+      const el = document.querySelector(target);
+      const tag = el.tagName.toLowerCase();
+      return tag + '-' + ([...document.getElementsByTagName(tag)].indexOf(el) + 1);
+    } catch { return null; }  // inside a frame or shadow root: no block id
+  };
+  const raw = await axe.run(document, {rules: {'target-size': {enabled: true}}});
+  return raw.violations.map(v => ({
+    id: v.id, impact: v.impact, description: v.help || '',
+    selector: v.nodes.length ? v.nodes[0].target[0] : 'page',
+    block_ids: v.nodes.map(n => blockId(n.target[0])).filter(Boolean),
+  }));
 }
 """
 
@@ -54,10 +81,15 @@ def layout_findings(m: dict) -> list[dict]:
         if b["line_length_chars"] > THRESHOLDS["L1"]["max_chars"]:
             out.append(finding("L1", b["block_id"], {"line_length_chars": b["line_length_chars"]},
                                f"~{b['line_length_chars']} characters per line."))
-        if b["line_height"] < THRESHOLDS["L2"]["min_line_height"] or b["text_align"] == "justify":
-            out.append(finding("L2", b["block_id"],
-                               {"line_height": b["line_height"], "text_align": b["text_align"]},
-                               f"Line height {b['line_height']}" + (", justified text" if b["text_align"] == "justify" else ".")))
+        tight = b.get("paragraph_spacing", 99) < THRESHOLDS["L2"]["min_paragraph_spacing"]
+        if b["line_height"] < THRESHOLDS["L2"]["min_line_height"] or b["text_align"] == "justify" or tight:
+            measured = {"line_height": b["line_height"], "text_align": b["text_align"]}
+            if "paragraph_spacing" in b:
+                measured["paragraph_spacing"] = b["paragraph_spacing"]
+            out.append(finding("L2", b["block_id"], measured,
+                               f"Line height {b['line_height']}"
+                               + (f", paragraph spacing {b['paragraph_spacing']} x line height" if tight else "")
+                               + (", justified text" if b["text_align"] == "justify" else ".")))
         if b["font_size_px"] < THRESHOLDS["L3"]["min_px"]:
             out.append(finding("L3", b["block_id"], {"font_size_px": b["font_size_px"]},
                                f"Body text is {b['font_size_px']}px."))
@@ -67,14 +99,16 @@ def layout_findings(m: dict) -> list[dict]:
                            f"Page is {m['scroll_width_320']}px wide at a 320px viewport (2-D scrolling)."))
 
     if len(m.get("font_families", [])) > THRESHOLDS["L12"]["max_font_families"]:
-        out.append(finding("L12", "page", {"font_families": m["font_families"]},
-                           f"{len(m['font_families'])} font families."))
+        colours = m.get("text_colours")  # the PDF asks for the count only; there is no limit to flag against
+        out.append(finding("L12", "page", {"font_families": m["font_families"], **({"text_colours": colours} if colours else {})},
+                           f"{len(m['font_families'])} font families" + (f", {colours} text colours." if colours else ".")))
 
     for v in m.get("axe_violations", []):
-        out.append(finding("L4" if v["id"] == "target-size" else "AXE",
-                           v.get("selector", "page"),
-                           {"rule_id": v["id"], "impact": v.get("impact")},
-                           v.get("description", v["id"])))
+        metric = "L4" if v["id"] == "target-size" else "AXE"
+        # A small target is fixed on its own element, so L4 gets one finding per element, under its block id.
+        for where in (v.get("block_ids") if metric == "L4" else None) or [v.get("selector", "page")]:
+            out.append(finding(metric, where, {"rule_id": v["id"], "impact": v.get("impact")},
+                               v.get("description", v["id"])))
     return out
 
 
@@ -92,12 +126,7 @@ def collect(url: str, timeout_ms: int = 30000) -> dict:
         m["axe_violations"], m["axe_error"] = [], None
         try:
             page.add_script_tag(url=AXE_URL)
-            raw = page.evaluate("() => axe.run(document, {rules: {'target-size': {enabled: true}}})")
-            m["axe_violations"] = [
-                {"id": v["id"], "impact": v.get("impact"), "description": v.get("help", ""),
-                 "selector": (v["nodes"][0]["target"][0] if v.get("nodes") else "page")}
-                for v in raw["violations"]
-            ]
+            m["axe_violations"] = page.evaluate(_AXE_JS)
         except Exception as e:  # no network / CSP: measurements still ship, the gap is named
             m["axe_error"] = f"axe skipped: {e}"
         screenshot = page.screenshot(full_page=True, type="png")

@@ -125,6 +125,8 @@ def scope(p: Proposal, ctx: Context, change) -> list[str]:
 # ---------- 4-6 the words ----------
 
 def quotes_exact(p: Proposal, ctx: Context, change) -> list[str]:
+    if p.block_id == "page" and change.action == "set_style":
+        return []  # a page-wide style (L12) quotes no text
     if p.block_id not in ctx.index:
         return [f"block {p.block_id} does not exist."]
     text = ctx.text(p.block_id)
@@ -262,6 +264,11 @@ def css_policy(p: Proposal, ctx: Context, change) -> list[str]:
                 problems.append(f"line-height must be a number from {t['min_line_height']} to 3.")
         elif measured.get("line_height", t["min_line_height"]) < t["min_line_height"]:
             problems.append(f"line-height must be at least {t['min_line_height']}.")
+        if measured.get("paragraph_spacing", t["min_paragraph_spacing"]) < t["min_paragraph_spacing"]:
+            em = _number(css.get("margin-bottom", ""), "em")
+            least = max(measured.get("line_height", 0), t["min_line_height"]) * t["min_paragraph_spacing"]
+            if em is None or not least - 0.01 <= em <= 6:
+                problems.append(f"margin-bottom must be from {least:.2f}em to 6em.")
     if p.metric_id == "L3" and (v := need("font-size")):
         px = _number(v, "px")
         rem = _number(v, "r?em")

@@ -14,7 +14,7 @@ from .recommend import to_recommendation
 from .schemas import A11yRecommendation, Proposal
 
 COMPUTED_METRICS = ("L1", "L2", "L3")
-_WHY = {"L1": "Lines are longer than the limit.", "L2": "Lines are too close together or justified.",
+_WHY = {"L1": "Lines are longer than the limit.", "L2": "Lines or paragraphs are too close together, or justified.",
         "L3": "Text is smaller than the limit."}
 
 
@@ -29,6 +29,10 @@ def _css(f: dict) -> str:
         parts.append(f"line-height: {t['min_line_height']}")
     if measured.get("text_align") == "justify":
         parts.append("text-align: left")
+    if measured.get("paragraph_spacing", t["min_paragraph_spacing"]) < t["min_paragraph_spacing"]:
+        # em counts in font sizes, so the gap is the (possibly raised) line height times the limit
+        gap = max(measured.get("line_height", 0), t["min_line_height"]) * t["min_paragraph_spacing"]
+        parts.append(f"margin-bottom: {gap:.2f}em")
     return "; ".join(parts)
 
 

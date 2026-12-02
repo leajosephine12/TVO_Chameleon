@@ -198,6 +198,13 @@ describe('general accessibility recommendations', () => {
   });
 
   it('are left out when the block is not on the captured page or nothing can be previewed', () => {
+    const [pageWide] = suggestionsFromGeneralRecommendations(
+      [recommendation({ type: 'L12', block_id: 'page', preview_css: 'font-family: Verdana, sans-serif' })],
+      blocks,
+    );
+    expect(pageWide.patches).toEqual([{ kind: 'css', css: 'body { font-family: Verdana, sans-serif !important; }' }]);
+    expect(pageWide.location).toBe('Whole page');
+
     const suggestions = suggestionsFromGeneralRecommendations(
       [recommendation({ block_id: 'p-2', preview_html: '<p>x</p>' }), recommendation({ block_id: 'p-1' })],
       blocks,

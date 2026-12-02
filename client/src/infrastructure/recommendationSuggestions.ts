@@ -190,16 +190,19 @@ export function suggestionsFromGeneralRecommendations(
 ): Suggestion[] {
   return recommendations.flatMap((rec) => {
     const block = blocks[rec.block_id];
-    if (!block) return [];
+    // A page-wide style (too many fonts) has no block: it goes on the body, where the backend applies it.
+    const selector = rec.block_id === 'page' && rec.preview_css ? 'body' : block?.selector;
+    if (!selector) return [];
     const patch: Patch | null = rec.preview_css
-      ? { kind: 'css', css: `${block.selector} { ${important(rec.preview_css)} }` }
+      ? { kind: 'css', css: `${selector} { ${important(rec.preview_css)} }` }
       : rec.preview_html
-        ? { kind: 'replaceElement', selector: block.selector, html: rec.preview_html }
+        ? { kind: 'replaceElement', selector, html: rec.preview_html }
         : null;
     if (!patch) return [];
     return [
       {
         ...toSuggestion(rec, patch, block),
+        ...(block ? {} : { location: 'Whole page' }),
         title: rec.title ?? 'Suggested change',
         category: CATEGORIES.find((category) => category === rec.category) ?? 'reading',
         whatWouldChange:

@@ -30,6 +30,8 @@ def _css_before(f: dict | None) -> str:
         parts.append(f"line-height: {m['line_height']:g}")
     if m.get("text_align") == "justify":
         parts.append("text-align: justify")
+    if "paragraph_spacing" in m:
+        parts.append(f"paragraph gap: {m['paragraph_spacing']:g} x line height")
     if "line_length_chars" in m:
         parts.append(f"about {m['line_length_chars']} characters per line")
     if "font_families" in m:

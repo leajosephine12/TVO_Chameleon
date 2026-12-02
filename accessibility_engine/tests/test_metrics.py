@@ -84,15 +84,18 @@ def test_layout_findings_pure():
             {"block_id": "p-1", "kind": "p", "font_size_px": 14.0, "line_height": 1.2,
              "line_length_chars": 95, "text_align": "justify"},
             {"block_id": "p-2", "kind": "p", "font_size_px": 18.0, "line_height": 1.6,
-             "line_length_chars": 60, "text_align": "left"},
+             "line_length_chars": 60, "text_align": "left", "paragraph_spacing": 1.6},
+            {"block_id": "p-3", "kind": "p", "font_size_px": 18.0, "line_height": 1.6,
+             "line_length_chars": 60, "text_align": "left", "paragraph_spacing": 0.7},  # only the gap is wrong
             {"block_id": "h2-1", "kind": "h2", "font_size_px": 14.0, "line_height": 1.1,
              "line_length_chars": 90, "text_align": "left"},  # headings: no prose checks
         ],
         "font_families": ["georgia", "verdana", "courier"],
+        "text_colours": 4,
         "scroll_width_320": 480,
         "axe_violations": [
             {"id": "color-contrast", "impact": "serious", "selector": "p-1", "description": "low contrast"},
-            {"id": "target-size", "impact": "moderate", "selector": "a-3", "description": "small target"},
+            {"id": "target-size", "impact": "moderate", "selector": "nav > a", "block_ids": ["a-3", "a-5"], "description": "small target"},
         ],
     }
     found = layout_findings(m)
@@ -100,9 +103,11 @@ def test_layout_findings_pure():
     for f in found:
         by_metric.setdefault(f["metric_id"], []).append(f)
     assert {f["block_id"] for f in by_metric["L1"]} == {"p-1"}      # p-2 in range, h2 skipped
-    assert {f["block_id"] for f in by_metric["L2"]} == {"p-1"}
+    assert {f["block_id"] for f in by_metric["L2"]} == {"p-1", "p-3"}
+    assert by_metric["L2"][1]["measured"]["paragraph_spacing"] == 0.7
     assert {f["block_id"] for f in by_metric["L3"]} == {"p-1"}
     assert by_metric["L6"][0]["measured"]["scroll_width_320"] == 480
     assert by_metric["L12"][0]["measured"]["font_families"] == ["georgia", "verdana", "courier"]
-    assert by_metric["L4"][0]["measured"]["rule_id"] == "target-size"
+    assert by_metric["L12"][0]["measured"]["text_colours"] == 4
+    assert [f["block_id"] for f in by_metric["L4"]] == ["a-3", "a-5"]  # one per element, not axe's selector
     assert by_metric["AXE"][0]["measured"]["rule_id"] == "color-contrast"

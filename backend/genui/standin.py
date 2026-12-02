@@ -87,6 +87,8 @@ def _proposal(finding: dict, data: dict) -> dict | None:
     if m == "L2":
         css = "line-height: 1.6" + ("; text-align: left" if measured.get("text_align") == "justify" else "")
         return make({"action": "set_style", "value": css}, "Line spacing opened up.")
+    if m == "L4":
+        return make({"action": "set_style", "value": "min-width: 24px; min-height: 24px; padding: 4px"}, "Clickable area made larger.")
     if m == "L1":
         return make({"action": "set_style", "value": "max-width: 70ch"}, "Line length limited.")
     if m in {"S5", "N8"} and block.get("items"):
