@@ -469,6 +469,9 @@ requires-dist = [
     { name = "pydantic", specifier = ">=2.0" },
 ]
 
+[package.metadata.requires-dev]
+dev = [{ name = "pytest", specifier = ">=9.2.0" }]
+
 [[package]]
 name = "email-validator"
 version = "2.3.0"
