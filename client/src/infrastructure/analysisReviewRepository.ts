@@ -3,12 +3,14 @@ import type { Recommendation } from '../domain/analysis';
 import { standardLessonTabs, type ReviewedPage, type ReviewVersion, type Suggestion } from '../domain/review';
 import { indexBlocks, normalizeHtml, readLessonTabs } from './pageBlocks';
 import {
+  isAddition,
   PART,
   isPageWide,
   stableRecommendationIds,
   suggestionsFromGeneralRecommendations,
   suggestionsFromRecommendations,
 } from './recommendationSuggestions';
+import { additionPatches } from './levelThreePatches';
 
 /**
  * What reviewers read when part of the analysis is missing. The technical reason (an unset model name, a
@@ -119,8 +121,9 @@ export function createAnalysisReviewRepository(
   /** Splits a page URL into the folder it is in, so a frame's relative `src` can be loaded. */
   const folderOf = (pageUrl: string) => pageUrl.slice(0, pageUrl.lastIndexOf('/') + 1);
 
-  async function dyslexiaSuggestions(html: string, placement: Placement): Promise<Found> {
-    const { recommendations } = await analysis.analyze(html);
+  /** Level 1: the rules. Page-wide ones are previewed with the CSS the backend would inject. */
+  async function ruleSuggestions(html: string, placement: Placement): Promise<Found> {
+    const { recommendations } = await analysis.analyze(html, 1);
 
     // Page-wide rules are previewed with the CSS the backend would inject for each of them. One rule whose CSS
     // could not be built is left out (it has nothing to preview); it must not take the other suggestions with it.
@@ -130,7 +133,7 @@ export function createAnalysisReviewRepository(
     await Promise.all(
       recommendations.filter(isPageWide).map(async (rec) => {
         try {
-          const adaptation = await analysis.adapt(STUB_PAGE, [{ ...rec, status: 'accepted' }]);
+          const adaptation = await analysis.adapt(STUB_PAGE, [{ ...rec, status: 'accepted' }], 1);
           pageCss[rec.id] = adaptation.injectedCss;
         } catch (error) {
           skipped += 1;
@@ -144,6 +147,86 @@ export function createAnalysisReviewRepository(
       suggestions: placed(suggestions, recommendations, placement),
       note: skipped > 0 ? pageWideSkippedNote(skipped) : '',
       retry: skipped > 0,
+    };
+  }
+
+  /** Gives each level 3 addition the patches that make it show in the preview. */
+    async function withAdditionPatches(
+    html: string,
+    recommendations: Recommendation[],
+    suggestions: Suggestion[],
+  ): Promise<Suggestion[]> {
+    const blocks = indexBlocks(html);
+    const original = new DOMParser().parseFromString(html, 'text/html');
+    return Promise.all(
+      suggestions.map(async (s) => {
+        const rec = recommendations.find((r) => r.id === s.id);
+        if (!rec || !isAddition(rec)) return s;
+        try {
+          const { adaptedHtml, applied } = await analysis.adapt(html, [{ ...rec, status: 'accepted' }], 3);
+          if (!applied.includes(rec.id)) {
+            console.info('LEVEL3 NOT APPLIED', rec.id, rec.type, applied);
+            return s;
+          }
+          const adapted = new DOMParser().parseFromString(adaptedHtml, 'text/html');
+          const patches = additionPatches(rec, original, adapted, blocks);
+          console.info(
+            'LEVEL3 PATCHES',
+            rec.type,
+            patches.map((p) => ({ kind: p.kind, selector: 'selector' in p ? p.selector : null })),
+          );
+          return { ...s, patches };
+        } catch (error) {
+          console.warn(`Level 3 preview for ${rec.type} could not be built:`, error);
+          return s;
+        }
+      }),
+    );
+  }
+
+  /** Levels 2 and 3: the model's suggestions. Each level has its own ids, so the two never collide. */
+  async function modelSuggestions(html: string, placement: Placement, level: 2 | 3): Promise<Found> {
+    const { recommendations, modelError } = await analysis.analyze(html, level);
+    if (modelError) console.warn(`Dyslexia level ${level}: language model step failed: ${modelError}`);
+
+    let suggestions = suggestionsFromRecommendations(recommendations, indexBlocks(html), {});
+    if (level === 3) suggestions = await withAdditionPatches(html, recommendations, suggestions);
+    console.info(
+      `Dyslexia level ${level}: ${recommendations.length} recommendations, ${suggestions.length} shown`,
+      [...new Set(recommendations.map((rec) => rec.type))],
+    );
+
+    return {
+      suggestions: placed(suggestions, recommendations, placement, `l${level}-`),
+      note: modelError ? MODEL_UNAVAILABLE_NOTE : '',
+    };
+  }
+
+  /** The dyslexia version: rules plus the two model levels. A slow or failed model level never removes the rules. */
+  async function dyslexiaSuggestions(html: string, placement: Placement): Promise<Found> {
+    const [rules, text, structure] = await Promise.allSettled([
+      ruleSuggestions(html, placement),
+      modelSuggestions(html, placement, 2),
+      modelSuggestions(html, placement, 3),
+    ]);
+    // The rules are the base. If they fail, the whole version counts as not run, so the next visit retries.
+    if (rules.status === 'rejected') throw rules.reason;
+
+    const levels = [rules.value];
+    const notes: string[] = rules.value.note ? [rules.value.note] : [];
+    for (const level of [text, structure]) {
+      if (level.status === 'fulfilled') {
+        levels.push(level.value);
+        if (level.value.note) notes.push(level.value.note);
+      } else {
+        console.warn('A dyslexia model level could not be run:', level.reason);
+        notes.push(MODEL_UNAVAILABLE_NOTE);
+      }
+    }
+    return {
+      suggestions: levels.flatMap((l) => l.suggestions),
+      note: [...new Set(notes)].join(' '),
+      retry: rules.value.retry,
     };
   }
 

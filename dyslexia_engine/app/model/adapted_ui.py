@@ -1,4 +1,5 @@
-"""Call 3: generate_adapted_ui. Turns accepted recommendations into the adapted-page spec (adapted_ui_spec.py).
+"""TVO_Chameleon/dyslexia_engine/app/model/adapted_ui.py
+Call 3: generate_adapted_ui. Turns accepted recommendations into the adapted-page spec (adapted_ui_spec.py).
 
 Two implementations, same input and output:
 - plain code (default): deterministic, never alters the accepted wording. RECOMMENDED.
@@ -16,8 +17,8 @@ from .adapted_ui_spec import (
     SetAltText, SetButtonLabel, SetLinkText, SetStyle, SkippedRecommendation,
     format_css, parse_css,
 )
-from ..guards import MAX_CHANGES
-from ..schemas import Recommendation
+from .guards import MAX_CHANGES
+from .schemas import Recommendation
 
 APPROVED = ("accepted", "edited")
 STRUCTURAL_METRIC_IDS = frozenset({"J5", "J11", "J12", "J14", "S3"})

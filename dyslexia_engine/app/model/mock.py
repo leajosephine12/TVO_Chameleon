@@ -70,11 +70,28 @@ _ADAPTED_UI = {
     ]
 }
 
+_FLOWCHART = {
+    "recommendations": [
+        {
+            "id": "r1",
+            "block_id": "p-1",
+            "type": "flowchart",
+            "original": _TEXT["recommendations"][0]["original"],
+            "suggestion": "Compare ways to get value -> Check reward programs -> Look for sales",
+            "rationale": "This text describes a process that a flowchart can show.",
+            "evidence": "L3.2",
+            "severity": "low",
+            "status": "pending",
+        },
+    ]
+}
+
 MOCK_RESPONSES = {
     "text_recs": _TEXT,
     "level2_text_recs": _TEXT,  # Level 2 uses the same text recommendations
     "layout_recs": _LAYOUT,
     "adapted_ui": _ADAPTED_UI,
+    "level3_flowchart_recs": _FLOWCHART,
 }
 
 

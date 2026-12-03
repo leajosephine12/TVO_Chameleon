@@ -1,4 +1,5 @@
-"""GenUI spec for call 3: a closed list of safe, typed changes, each aimed at one block_id.
+"""TVO_Chameleon/dyslexia_engine/app/model/adapted_ui_spec.py
+GenUI spec for call 3: a closed list of safe, typed changes, each aimed at one block_id.
 
 >>> To change the schema, change this file (and the two builders that fill it: adapted_ui.py and adapted_ui_model.py). <<<
 
@@ -34,7 +35,7 @@ from typing import Annotated, Literal, Union
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
-from ..guards import MAX_CHANGES, MAX_ITEM_CHARS, MAX_ITEMS, MAX_LABEL_CHARS, lost_facts
+from .guards import MAX_CHANGES, MAX_ITEM_CHARS, MAX_ITEMS, MAX_LABEL_CHARS, lost_facts
 
 ALLOWED_CSS_PROPERTIES = frozenset({
     "font-size", "font-family", "font-weight", "font-style", "line-height", "letter-spacing", "word-spacing",

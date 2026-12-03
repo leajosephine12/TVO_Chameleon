@@ -40,6 +40,19 @@ const ITALIC_IN_ACTION_TAB: Recommendation = {
   status: 'pending',
 };
 
+/** A level 2 (plain-language) recommendation. The backend numbers from "r1" at every level. */
+const LONG_SENTENCE_IN_MINDS_ON_TAB: Recommendation = {
+  id: 'r1',
+  block_id: 'p-1',
+  type: 'long_sentence',
+  original: 'Intro',
+  suggestion: 'Start',
+  rationale: 'Shorter sentences are easier to read.',
+  evidence: 'Level 2 guideline',
+  severity: 'low',
+  status: 'pending',
+};
+
 const SPLIT_IN_MINDS_ON_TAB: Recommendation = {
   id: 'r1',
   block_id: 'p-1',
@@ -70,9 +83,14 @@ const fallback: ReviewRepository = {
   saveDecision: async () => undefined,
 };
 
+/**
+ * A fake backend. The results passed in are for the dyslexia rules (level 1), one per call, in order.
+ * Levels 2 and 3 return nothing unless a test sets `modelLevels[2]` or `modelLevels[3]`.
+ */
 function backendReturning(...results: Array<Recommendation[] | Error>) {
-  const analyze = vi.fn<AnalysisGateway['analyze']>(async () => {
-    const next = results.shift() ?? [];
+  const modelLevels: Record<2 | 3, Recommendation[] | Error> = { 2: [], 3: [] };
+  const analyze = vi.fn<AnalysisGateway['analyze']>(async (_html, level = 1) => {
+    const next = level === 1 ? (results.shift() ?? []) : modelLevels[level];
     if (next instanceof Error) throw next;
     return { recommendations: next, modelError: null };
   });
@@ -84,14 +102,16 @@ function backendReturning(...results: Array<Recommendation[] | Error>) {
   const gateway: AnalysisGateway = {
     analyze,
     analyzeGeneral,
-    adapt: async () => ({ injectedCss: '', applied: [], skipped: [] }),
+    adapt: async () => ({ adaptedHtml: '', injectedCss: '', applied: [], skipped: [] }),
+    adaptGeneral: async () => ({ adaptedHtml: '', applied: [], skipped: [] }),
   };
-  return { analyze, analyzeGeneral, gateway };
+  return { analyze, analyzeGeneral, gateway, modelLevels };
 }
 
 // The repository logs the technical reason for a missing analysis; keep that out of the test output.
 beforeEach(() => {
   vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+  vi.spyOn(console, 'info').mockImplementation(() => undefined);
 });
 
 afterEach(() => {
@@ -102,6 +122,11 @@ afterEach(() => {
 function serveLesson(html = LESSON) {
   vi.stubGlobal('fetch', async () => new Response(html));
 }
+
+const dyslexiaOf = (session: { versions: Array<{ id: string }> }) =>
+  (session.versions.find((v) => v.id === 'dyslexia') as
+    | { suggestions: Array<{ id: string; tabId: string | null }>; note: string }
+    | undefined) ?? { suggestions: [], note: '' };
 
 describe('createAnalysisReviewRepository', () => {
   it('gives the lesson tabs and puts each suggestion under the tab it is in', async () => {
@@ -131,7 +156,9 @@ describe('createAnalysisReviewRepository', () => {
     // Both backends number from "r1": the ids must differ, and must not depend on that number.
     expect(general.id).toContain('#general-S1:p-1:');
     expect(dyslexia.id).not.toBe(general.id);
-    expect([analyze, analyzeGeneral].map((call) => call.mock.calls.length)).toEqual([1, 1]);
+    // The dyslexia analysis asks for all three levels; the general one runs once.
+    expect(analyze.mock.calls.map(([, level]) => level).sort()).toEqual([1, 2, 3]);
+    expect(analyzeGeneral).toHaveBeenCalledTimes(1);
   });
 
   it('keeps one list when the lesson does not have the usual three tabs', async () => {
@@ -156,7 +183,7 @@ describe('createAnalysisReviewRepository', () => {
     await repository.loadSession(capturedPage);
     const again = await repository.loadSession(capturedPage);
 
-    expect(analyze).toHaveBeenCalledTimes(1);
+    expect(analyze).toHaveBeenCalledTimes(3); // levels 1, 2 and 3, once each
     expect(again.versions.find((v) => v.id === 'dyslexia')?.suggestions).toHaveLength(1);
   });
 
@@ -170,9 +197,61 @@ describe('createAnalysisReviewRepository', () => {
 
     expect(failed.versions.find((v) => v.id === 'dyslexia')?.suggestions).toHaveLength(0);
     expect(retried.versions.find((v) => v.id === 'dyslexia')?.suggestions).toHaveLength(1);
-    expect(analyze).toHaveBeenCalledTimes(2);
+    expect(analyze).toHaveBeenCalledTimes(6); // three levels, twice
     // The general analysis did not fail, so its result (which can take the model minutes) is kept.
     expect(analyzeGeneral).toHaveBeenCalledTimes(1);
+  });
+
+  it('adds the level 2 suggestions to the dyslexia version, under ids that cannot clash with level 1', async () => {
+    serveLesson();
+    const { gateway, modelLevels } = backendReturning([ITALIC_IN_ACTION_TAB]);
+    modelLevels[2] = [LONG_SENTENCE_IN_MINDS_ON_TAB]; // also "r1", like the level 1 recommendation
+
+    const session = await createAnalysisReviewRepository(fallback, gateway, samplePage).loadSession(
+      capturedPage,
+    );
+
+    const { suggestions } = dyslexiaOf(session);
+    expect(suggestions).toHaveLength(2);
+    expect(suggestions[0].id).toContain('#italic_text:i-1:');
+    expect(suggestions[1].id).toContain('#l2-long_sentence:p-1:');
+    expect(suggestions[1].tabId).toBe('mindsOn');
+    expect(new Set(suggestions.map((s) => s.id)).size).toBe(2);
+  });
+
+  it('keeps the rules and says so when a model level fails', async () => {
+    serveLesson();
+    const { gateway, modelLevels } = backendReturning([ITALIC_IN_ACTION_TAB]);
+    modelLevels[2] = new Error('model down');
+
+    const session = await createAnalysisReviewRepository(fallback, gateway, samplePage).loadSession(
+      capturedPage,
+    );
+
+    const dyslexia = dyslexiaOf(session);
+    expect(dyslexia.suggestions).toHaveLength(1);
+    expect(dyslexia.note).toContain(MODEL_UNAVAILABLE_NOTE);
+    expect(dyslexia.note).not.toContain('model down');
+  });
+
+  it('keeps the rules and hides the technical reason when the model reports a modelError', async () => {
+    serveLesson();
+    const { gateway, analyze } = backendReturning();
+    analyze.mockImplementation(async (_html, level = 1) =>
+      level === 3
+        ? { recommendations: [], modelError: 'MODEL_NAME is not set' }
+        : { recommendations: level === 1 ? [ITALIC_IN_ACTION_TAB] : [], modelError: null },
+    );
+
+    const session = await createAnalysisReviewRepository(fallback, gateway, samplePage).loadSession(
+      capturedPage,
+    );
+
+    const dyslexia = dyslexiaOf(session);
+    expect(dyslexia.suggestions).toHaveLength(1);
+    expect(dyslexia.note).toContain(MODEL_UNAVAILABLE_NOTE);
+    expect(dyslexia.note).not.toContain('MODEL_NAME');
+    expect(console.warn).toHaveBeenCalledWith(expect.stringContaining('MODEL_NAME is not set'));
   });
 
   it('tells the reviewer in plain words when the language model was not reached, and keeps the details in the console', async () => {
@@ -245,7 +324,12 @@ describe('createAnalysisReviewRepository', () => {
     gateway.adapt = vi
       .fn<AnalysisGateway['adapt']>()
       .mockRejectedValueOnce(new Error('500'))
-      .mockResolvedValue({ injectedCss: 'body { font-family: sans-serif; }', applied: [], skipped: [] });
+      .mockResolvedValue({
+        adaptedHtml: '',
+        injectedCss: 'body { font-family: sans-serif; }',
+        applied: [],
+        skipped: [],
+      });
     const repository = createAnalysisReviewRepository(fallback, gateway, samplePage);
     const dyslexiaOf = (session: Awaited<ReturnType<ReviewRepository['loadSession']>>) =>
       session.versions.find((v) => v.id === 'dyslexia');
@@ -259,7 +343,7 @@ describe('createAnalysisReviewRepository', () => {
     const second = dyslexiaOf(await repository.loadSession(capturedPage));
     expect(second?.suggestions.map((s) => s.title)).toEqual(['Italic text', 'Font and text size']);
     expect(second?.note).not.toContain(pageWideSkippedNote(1));
-    expect(analyze).toHaveBeenCalledTimes(2);
+    expect(analyze).toHaveBeenCalledTimes(6); // three levels, twice
     expect(analyzeGeneral).toHaveBeenCalledTimes(1);
   });
 
