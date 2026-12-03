@@ -25,6 +25,7 @@ const TITLES: Record<string, string> = {
   line_spacing: 'Lines are close together',
   table_of_contents: 'Add a table of contents',
   visual_signpost: 'Add a visual signpost',
+  flowchart: 'Add a flowchart',
 };
 
 /** The tags the backend reports for each element-level type (ITALIC_TAGS and "u" in adaptation_engine.py). */
