@@ -83,7 +83,11 @@ describe('inline style recommendations', () => {
   it('show only the declarations that change, not the whole style attribute', () => {
     const style = 'color: red; text-decoration: underline; width: 100%; z-index: -1;';
     const [suggestion] = suggestionsFor(`<p data-cid="a" style="${style}">Text</p>`, [
-      recommendation({ type: 'inline_style', original: style, suggestion: 'color: red; width: 100%; z-index: -1' }),
+      recommendation({
+        type: 'inline_style',
+        original: style,
+        suggestion: 'color: red; width: 100%; z-index: -1',
+      }),
     ]);
 
     expect(suggestion.before).toBe('text-decoration: underline');
