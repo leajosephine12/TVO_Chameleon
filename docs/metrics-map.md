@@ -166,7 +166,9 @@ Of the 57 metrics in this map:
 **Fix or advice.** A metric gets a fix when one of the typed page changes can repair it, and an advice card when
 nothing on this page can: the fix would need navigation that does not exist (N1 N2 N3 N6 N7), a new layout (L6),
 fewer slides (M2), or a redrawn icon or a different visual design (J10 N11 L5). An advice card says what was found
-and what the page's author can do; the reviewer notes or dismisses it. Advice is built in `backend/genui/advice.py`
+and what the page's author can do; the reviewer notes or dismisses it. The five navigation ones are skipped for a
+captured lesson frame: the lesson is captured without the site's menu, breadcrumb and search, so they would describe
+the capture and not the site. Advice is built in `backend/genui/advice.py`
 and `vision.py`; fixes follow `backend/genui/policy.py`.
 
 **Bucket 2 without language tools.** T5, S7 and J1 to J3 are judged by the model in the same call as the other

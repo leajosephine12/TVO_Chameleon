@@ -211,6 +211,15 @@ def test_only_what_no_change_can_fix_is_read_only_advice():
     assert out["applied"] == [] and out["skipped"] == [] and "Welcome back" in out["adapted_html"]
 
 
+def test_a_captured_lesson_frame_gets_no_advice_about_the_site_around_it():
+    frame = "http://localhost:5173/snapshots/abc/frames/f0.html"
+    result = analyze_general(FIXABLE, url=frame, config=REAL, caller=FakeModel(reply()), judgement=False)
+    assert [r.type for r in result["recommendations"] if r.advice] == []
+    assert {"N3", "N7"} <= {f["metric_id"] for f in result["findings"]}  # still measured, only not shown as a card
+    page = analyze_general(FIXABLE, url="https://tvolearn.com/a/b/c", config=REAL, caller=FakeModel(reply()), judgement=False)
+    assert {"N1", "N2", "N3", "N6", "N7"} <= {r.type for r in page["recommendations"] if r.advice}
+
+
 def test_passive_voice_title_menu_labels_list_items_and_icons_get_a_real_fix():
     passive = "The form was sent by the students before the bell rang at noon."
     model = FakeModel(reply(

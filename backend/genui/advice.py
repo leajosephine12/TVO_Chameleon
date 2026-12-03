@@ -6,6 +6,8 @@ Anything the model can fix with a typed change has a row in policy.py instead an
 Nothing on the page changes for these. The card tells the reviewer what was found and what the page's author
 should do, so the measurement is not lost. Every word comes from this table and the finding; no model is involved.
 """
+from urllib.parse import urlparse
+
 from accessibility_metrics.thresholds import THRESHOLDS
 from bs4 import BeautifulSoup
 
@@ -29,13 +31,26 @@ ADVICE: dict[str, tuple[str, str, str]] = {
 }
 
 
-def advice_recommendations(html: str, findings: list[dict]) -> list[A11yRecommendation]:
+# Advice about the site around the page: where you are, how to get elsewhere. A captured lesson is the lesson frame
+# alone, without the site's menu, breadcrumb or search, so on a frame these would describe the capture, not the site.
+SITE_NAVIGATION = {"N1", "N2", "N3", "N6", "N7"}
+
+
+def is_lesson_frame(url: str | None) -> bool:
+    """True for a lesson the capture tool saved next to its page, as 'frames/f0.html' (server.js; the client's
+    findLessonFrame reads the same convention)."""
+    return bool(url) and "/frames/" in urlparse(url).path
+
+
+def advice_recommendations(html: str, findings: list[dict], *, lesson_frame: bool = False) -> list[A11yRecommendation]:
     """One read-only card per finding that has advice and no typed fix, at most MAX_PER_METRIC per metric."""
     index = _index_blocks(BeautifulSoup(html, "html.parser"))
     recs, seen = [], {}
     for f in findings:
         metric = f["metric_id"]
         if metric not in ADVICE or is_actionable(f, index) or seen.get(metric, 0) >= MAX_PER_METRIC:
+            continue
+        if lesson_frame and metric in SITE_NAVIGATION:
             continue
         seen[metric] = seen.get(metric, 0) + 1
         title, category, what_to_do = ADVICE[metric]

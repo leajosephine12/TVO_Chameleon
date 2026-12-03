@@ -61,6 +61,8 @@ Thresholds always come from `accessibility_engine` (the metrics PDF), never from
   S7 J1 J2 J3 on headings (each heading is shown with the start of its section)
 - **Advice only** (`advice: true`, no `change`, nothing is applied): N1 N2 N3 N6 N7 L6 M2 and a menu nested too deep
   (N8) from code; J10 N11 L5 from the screenshot. These need navigation, layout or artwork the page does not have.
+  N1 N2 N3 N6 N7 are about the site around the page, so they are not shown for a captured lesson frame
+  (a URL under `/frames/`), which has no site around it.
 - **Not covered:** L7 to L10, T10, N10, and the metrics that need other pages (crawl, issue #17).
 
 `docs/metrics-map.md` has the status of every metric and what is only partly done.

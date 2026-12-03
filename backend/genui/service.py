@@ -15,7 +15,7 @@ from app.model.runner import ModelOutputError
 from bs4 import BeautifulSoup
 from pydantic import TypeAdapter, ValidationError
 
-from .advice import advice_recommendations
+from .advice import advice_recommendations, is_lesson_frame
 from .computed import COMPUTED_METRICS, computed_recommendations
 from .measure import measure
 from .planner import PlanResult, plan_changes
@@ -60,7 +60,8 @@ def analyze_general(html: str, url: str | None = None, rendered: dict | None = N
     except MODEL_ERRORS as e:
         model_error = str(e)  # the measured findings still ship; the UI can say the model step failed
         report = PlanResult(recommendations=recommendations, rejected=computed_rejected).report()
-    recommendations = recommendations + advice_recommendations(html, findings)  # measured, with nothing to apply
+    # measured, with nothing to apply
+    recommendations = recommendations + advice_recommendations(html, findings, lesson_frame=is_lesson_frame(url))
     vision_error = None
     if rendered and rendered.get("screenshot") and (vision_enabled() or vision_caller):
         try:  # its own call: a model that cannot take images must not cost the page its other recommendations
