@@ -112,14 +112,36 @@ function patchFor(
   }
 }
 
+const declarationsOf = (style: string): string[] =>
+  style
+    .split(';')
+    .map((declaration) => collapseWhitespace(declaration))
+    .filter(Boolean);
+
+/**
+ * An element's inline style can hold twenty declarations while the change touches one. The review panel shows
+ * only the declarations the change takes out and puts in, not the whole attribute.
+ */
+function styleChange(original: string, suggestion: string): { removed: string[]; added: string[] } {
+  const kept = new Set(declarationsOf(suggestion).map((d) => d.toLowerCase()));
+  const had = new Set(declarationsOf(original).map((d) => d.toLowerCase()));
+  return {
+    removed: declarationsOf(original).filter((d) => !kept.has(d.toLowerCase())),
+    added: declarationsOf(suggestion).filter((d) => !had.has(d.toLowerCase())),
+  };
+}
+
 function describeChange(rec: Recommendation, patch: Patch): string {
   switch (patch.kind) {
     case 'replaceElement':
       return 'Replace the element with the suggested markup.';
-    case 'setStyle':
+    case 'setStyle': {
+      const { removed, added } = styleChange(rec.original, patch.style);
+      if (removed.length && !added.length) return `Remove "${removed.join('; ')}" from the element's style.`;
       return patch.style
         ? `Change the element's style to "${patch.style}".`
         : "Remove the element's inline style.";
+    }
     case 'replaceText':
       return 'Replace the text with the suggested wording.';
     default:
@@ -139,6 +161,15 @@ function priorityOf(severity: string): Priority {
 
 function toSuggestion(rec: Recommendation, patch: Patch, block: PageBlock | undefined): Suggestion {
   const isPageWide = PAGE_WIDE_TYPES.includes(rec.type);
+  let before = rec.original;
+  let after = rec.suggestion || '(removed)';
+  if (patch.kind === 'setStyle') {
+    const { removed, added } = styleChange(rec.original, patch.style);
+    if (removed.length || added.length) {
+      before = removed.join('; ') || '(none)';
+      after = added.join('; ') || '(removed)';
+    }
+  }
   return {
     id: rec.id,
     // A type with no title yet gets a neutral one rather than its internal code, such as "J5".
@@ -151,8 +182,8 @@ function toSuggestion(rec: Recommendation, patch: Patch, block: PageBlock | unde
     wcagCheck: null,
     evidence: rec.evidence,
     whatWouldChange: describeChange(rec, patch),
-    before: rec.original,
-    after: rec.suggestion || '(removed)',
+    before,
+    after,
     targetSelector: block?.selector ?? null,
     tabId: isPageWide ? null : (block?.tabId ?? null),
     patches: [patch],

@@ -80,6 +80,21 @@ describe('inline style recommendations', () => {
     expect(suggestion.patches).toEqual([{ kind: 'setStyle', selector: '[data-cid="a"]', style: '' }]);
   });
 
+  it('show only the declarations that change, not the whole style attribute', () => {
+    const style = 'color: red; text-decoration: underline; width: 100%; z-index: -1;';
+    const [suggestion] = suggestionsFor(`<p data-cid="a" style="${style}">Text</p>`, [
+      recommendation({
+        type: 'inline_style',
+        original: style,
+        suggestion: 'color: red; width: 100%; z-index: -1',
+      }),
+    ]);
+
+    expect(suggestion.before).toBe('text-decoration: underline');
+    expect(suggestion.after).toBe('(removed)');
+    expect(suggestion.whatWouldChange).toBe(`Remove "text-decoration: underline" from the element's style.`);
+  });
+
   it('are left out when the block has a different style or none', () => {
     const rec = recommendation({ type: 'inline_style', original: 'text-decoration: underline;' });
 
