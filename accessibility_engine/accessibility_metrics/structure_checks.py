@@ -1,12 +1,13 @@
 """structure_checks: static DOM checks (BeautifulSoup, no browser).
 
 Covers the metrics-map S/J/N/L/M rows that need only the DOM:
-S2 S3 S5 T8 J5 J11 J12 J14 N1 N2 N3 N6 N7 N8 L11 M1 M2.
+S2 S3 S5 T8 J4 J5 J9 J11 J12 J14 N1 N2 N3 N6 N7 N8 L11 M1 M2.
 
 Input:  html (the same HTML the engine analyzes), optional url (only N2 needs it).
 Output: {"findings": [...]} in the shared schema. Block ids are "<tag>-<n>"
         (document order, same convention as dyslexia_engine); page-wide rows use "page".
 """
+import math
 import posixpath
 import re
 from collections import Counter
@@ -21,6 +22,14 @@ MAX_PER_METRIC = 10  # cap repeated findings so one bad pattern doesn't flood th
 
 _HEADINGS = ["h1", "h2", "h3", "h4", "h5", "h6"]
 _ABBR_TOKEN = re.compile(r"\b[A-Z]{2,}\b")
+_WORD = re.compile(r"[a-z0-9]+")
+
+
+def _similarity(a: str, b: str) -> float:
+    """Cosine of the two texts as sets of words: 1.0 for the same words, 0.0 for none shared.
+    ponytail: word overlap stands in for the PDF's sentence embeddings (no model to install); it misses synonyms."""
+    x, y = set(_WORD.findall(a.lower())), set(_WORD.findall(b.lower()))
+    return len(x & y) / math.sqrt(len(x) * len(y)) if x and y else 0.0
 
 
 def _index(soup: BeautifulSoup) -> dict[Tag, str]:
@@ -34,6 +43,16 @@ def _index(soup: BeautifulSoup) -> dict[Tag, str]:
 
 def _text(tag: Tag) -> str:
     return tag.get_text(" ", strip=True)
+
+
+def _is_icon(el: Tag) -> bool:
+    """An inline SVG, an image with no alt text, or one whose file, class or parent's class says 'icon'.
+    An image with real alt text is content (a photo, a banner, a card): J12 checks its alt, and it needs no label.
+    ponytail: no sizes here (static DOM); use the rendered width in rendered.py if small unnamed icons are missed."""
+    if el.name == "svg" or not (el.get("alt") or "").strip():
+        return True
+    names = [el.get("src") or "", *el.get("class", []), *(el.parent.get("class", []) if el.parent else [])]
+    return "icon" in " ".join(names).lower()
 
 
 def structure_checks(html: str, url: str | None = None, max_per_metric: int = MAX_PER_METRIC) -> dict:
@@ -88,6 +107,14 @@ def structure_checks(html: str, url: str | None = None, max_per_metric: int = MA
             continue
         add("T8", None, {"abbreviation": token}, f"'{token}' is never expanded.")
 
+    # J4 page title vs main heading
+    h1 = body.find("h1")
+    if soup.title and _text(soup.title) and h1 is not None and _text(h1):
+        sim = round(_similarity(_text(soup.title), _text(h1)), 2)
+        if sim < THRESHOLDS["J4"]["min_similarity"]:
+            add("J4", h1, {"title": _text(soup.title), "h1": _text(h1), "similarity": sim},
+                f"Page title '{_text(soup.title)}' and main heading '{_text(h1)}' share few words.")
+
     # J5 generic link text
     for a in body.find_all("a"):
         label = _text(a).lower().rstrip(".!")
@@ -100,7 +127,7 @@ def structure_checks(html: str, url: str | None = None, max_per_metric: int = MA
         if holder is not None:
             if not _text(holder):
                 add("J11", holder, {"control": holder.name}, "Control's only content is an image.")
-        elif el.parent is not None and not _text(el.parent):
+        elif el.parent is not None and not _text(el.parent) and _is_icon(el):
             add("L11", el, {"element": el.name}, "Icon has no adjacent text.")
 
     # J12 alt text quality
@@ -125,6 +152,15 @@ def structure_checks(html: str, url: str | None = None, max_per_metric: int = MA
         # N6 single navigation system
         if len(navs) > THRESHOLDS["N6"]["max_primary_navs"]:
             add("N6", None, {"navs": len(navs)}, f"{len(navs)} navigation landmarks.")
+        # J9 navigation labels too similar to tell apart
+        for nav in navs:
+            links = [a for a in nav.find_all("a") if _text(a)]
+            for i, a in enumerate(links):
+                twin = next((b for b in links[:i] if _text(b).lower() != _text(a).lower()
+                             and _similarity(_text(a), _text(b)) > THRESHOLDS["J9"]["max_similarity"]), None)
+                if twin is not None:
+                    add("J9", a, {"labels": [_text(twin), _text(a)]},
+                        f"Menu labels '{_text(twin)}' and '{_text(a)}' are nearly the same.")
         # N8 dropdown depth and size
         for nav in navs:
             for ul in nav.find_all("ul"):

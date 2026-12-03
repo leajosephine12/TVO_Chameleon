@@ -139,6 +139,184 @@ def test_judgement_checks_are_the_models_own_and_labelled_as_such():
     assert outside.recommendations == [] and "listed prose blocks" in outside.rejected[0]["reasons"][0]
 
 
+def test_heading_judgements_rewrite_a_whole_heading_and_only_a_heading():
+    html = ("<h1>Fractions</h1><h2>Introduction</h2>"
+            "<p>A fraction names a part of a whole thing, such as one half of an apple or a quarter of a pie.</p>"
+            "<h2>Activity 4</h2><p>Draw three shapes and shade one half of each shape with a pencil or a crayon.</p>")
+    findings = measure(html, uncapped=True)
+
+    def run(metric, block, original, value):
+        change = {"action": "replace_text", "original": original, "value": value}
+        return plan_changes(html, findings, config=REAL, caller=FakeModel(reply(p(metric, block, change))), judgement=True, max_retries=0)
+
+    good = run("J2", "h2-1", "Introduction", "What a fraction is")
+    assert [(r.type, r.block_id, r.suggestion) for r in good.recommendations] == [("J2", "h2-1", "What a fraction is")]
+    assert good.recommendations[0].evidence.startswith("model judgement / J2")
+    assert "<h2>What a fraction is</h2>" in apply_general(html, accept(good.recommendations, good.recommendations[0].id))["adapted_html"]
+
+    reason = lambda result: result.rejected[0]["reasons"][0]
+    assert "listed headings" in reason(run("J2", "p-1", "A fraction", "One fraction"))
+    assert "not be generic" in reason(run("J2", "h2-1", "Introduction", "Overview"))
+    assert "whole heading" in reason(run("S7", "h2-2", "Activity", "Shading activity"))
+    assert "lost number" in reason(run("J3", "h2-2", "Activity 4", "Shade one half"))
+    assert run("J3", "h2-2", "Activity 4", "Activity 4: shade one half").recommendations[0].type == "J3"
+
+
+def test_the_model_is_shown_each_heading_with_the_start_of_its_section():
+    html = "<h2>Introduction</h2><p>A fraction names a part of a whole.</p><h2>More</h2><p>Halves and quarters.</p>"
+    model = FakeModel(reply())
+    plan_changes(html, measure(html, uncapped=True), config=REAL, caller=model, judgement=True)
+    prompt = model.calls[0][0]["content"] + model.calls[0][1]["content"]
+    assert "[J3]" in prompt and '"heading_blocks"' in prompt
+    assert "A fraction names a part of a whole." in prompt and "Halves and quarters." in prompt
+
+
+def _layout(metric, block, measured):
+    return {"metric_id": metric, "block_id": block, "measured": measured, "threshold": "t", "source": "s", "tier": "C", "detail": "d"}
+
+
+def test_a_tight_paragraph_gap_is_fixed_by_code_and_small_targets_and_fonts_reach_the_reviewer():
+    html = '<p>One short paragraph.</p><p>Another one. <a href="/x">More about saving</a></p>'
+    rendered = {"findings": [
+        _layout("L2", "p-1", {"line_height": 1.6, "text_align": "left", "paragraph_spacing": 0.7}),
+        _layout("L4", "a-1", {"rule_id": "target-size"}),
+        _layout("L12", "page", {"font_families": ["georgia", "verdana", "courier"], "text_colours": 4}),
+    ]}
+    model = FakeModel(reply(
+        p("L4", "a-1", {"action": "set_style", "value": "padding: 6px"}),
+        p("L12", "page", {"action": "set_style", "value": "font-family: Verdana, sans-serif"}),
+    ))
+    result = analyze_general(html, rendered=rendered, config=REAL, caller=model, judgement=False)
+    by_type = {r.type: r for r in result["recommendations"]}
+    assert by_type["L2"].preview_css == "margin-bottom: 2.40em" and "0.7 x line height" in by_type["L2"].original
+    assert by_type["L4"].block_id == "a-1" and by_type["L12"].block_id == "page"
+    out = apply_general(html, accept(result["recommendations"], *[r.id for r in result["recommendations"]]))
+    assert out["skipped"] == [] and 'style="padding: 6px"' in out["adapted_html"]
+
+
+FIXABLE = ('<html><head><title>Grade 4 Mathematics</title></head><body><h1>Welcome back</h1>'
+           '<nav><a href="/s1">Read the story of the three little pigs</a>'
+           '<a href="/s2">Read the story of the three little pigs again</a></nav><nav><a href="/b">Help</a></nav>'
+           '<p>The form was sent by the students before the bell rang at noon.</p>'
+           '<ul><li>What did you see? What did you hear?</li></ul>'
+           '<p><img src="/img/star.svg"></p></body></html>')
+
+
+def test_only_what_no_change_can_fix_is_read_only_advice():
+    result = analyze_general(FIXABLE, config=REAL, caller=FakeModel(reply()), judgement=False)
+    advice = {r.type: r for r in result["recommendations"] if r.advice}
+    assert set(advice) == {"N1", "N3", "N6", "N7"}  # navigation the page does not have; T6 J4 J9 S5 L11 are fixes
+    assert advice["N6"].block_id == "page" and advice["N6"].change is None and "one main" in advice["N6"].suggestion
+    out = apply_general(FIXABLE, accept(result["recommendations"], *[r.id for r in result["recommendations"]]))
+    assert out["applied"] == [] and out["skipped"] == [] and "Welcome back" in out["adapted_html"]
+
+
+def test_a_captured_lesson_frame_gets_no_advice_about_the_site_around_it():
+    frame = "http://localhost:5173/snapshots/abc/frames/f0.html"
+    result = analyze_general(FIXABLE, url=frame, config=REAL, caller=FakeModel(reply()), judgement=False)
+    assert [r.type for r in result["recommendations"] if r.advice] == []
+    assert {"N3", "N7"} <= {f["metric_id"] for f in result["findings"]}  # still measured, only not shown as a card
+    page = analyze_general(FIXABLE, url="https://tvolearn.com/a/b/c", config=REAL, caller=FakeModel(reply()), judgement=False)
+    assert {"N1", "N2", "N3", "N6", "N7"} <= {r.type for r in page["recommendations"] if r.advice}
+
+
+def test_passive_voice_title_menu_labels_list_items_and_icons_get_a_real_fix():
+    passive = "The form was sent by the students before the bell rang at noon."
+    model = FakeModel(reply(
+        p("T6", "p-1", {"action": "replace_text", "original": passive, "value": "The students sent the form before the bell rang at noon."}),
+        p("J4", "h1-1", {"action": "replace_text", "original": "Welcome back", "value": "Grade 4 mathematics"}),
+        p("J9", "a-2", {"action": "set_link_text", "text": "Hear the wolf's side"}),
+        p("S5", "li-1", {"action": "split_list_item", "items": ["What did you see?", "What did you hear?"]}),
+        p("L11", "img-1", {"action": "add_image_label", "label": "Favourite"}),
+    ))
+    result = analyze_general(FIXABLE, config=REAL, caller=model, judgement=False)
+    fixes = [r for r in result["recommendations"] if not r.advice]
+    assert sorted(r.type for r in fixes) == ["J4", "J9", "L11", "S5", "T6"], result["guardrails"]["rejected"]
+    soup = BeautifulSoup(apply_general(FIXABLE, accept(fixes, *[r.id for r in fixes]))["adapted_html"], "html.parser")
+    assert soup.h1.get_text() == "Grade 4 mathematics" and soup.p.get_text().startswith("The students sent")
+    assert [li.get_text() for li in soup.find_all("li")] == ["What did you see?", "What did you hear?"]
+    assert soup.img.find_next_sibling("span").get_text() == "Favourite"
+    assert soup.find_all("a")[1].get_text() == "Hear the wolf's side" and soup.find_all("a")[1]["href"] == "/s2"
+
+
+def test_a_fix_that_leaves_the_problem_in_place_is_rejected():
+    still_passive = p("T6", "p-1", {"action": "replace_text", "original": "The form was sent by the students",
+                                    "value": "The paper was sent by the students"})
+    reworded = p("S5", "li-1", {"action": "split_list_item", "items": ["What did you see?", "And what did you hear?"]})
+    generic = p("L11", "img-1", {"action": "add_image_label", "label": "Icon"})
+    result = analyze_general(FIXABLE, config=REAL, caller=FakeModel(reply(still_passive, reworded, generic)), judgement=False, max_retries=0)
+    reasons = " ".join(r["reasons"][0] for r in result["guardrails"]["rejected"])
+    assert [r for r in result["recommendations"] if not r.advice] == []
+    assert "did not improve" in reasons and "exactly the words" in reasons and "what the icon means" in reasons
+
+
+PNG = b"\x89PNG\r\n\x1a\n" + b"0" * 16
+
+
+def test_the_screenshot_is_judged_by_the_model_and_shown_as_advice_only():
+    html = "<h1>Title</h1><p>Short and clear.</p>"
+    seen = FakeModel(json.dumps({"observations": [
+        {"metric_id": "N11", "what": "Three buttons at the top look the same; none stands out."},
+        {"metric_id": "L5", "what": "<b>grey</b> icons"},                    # HTML: dropped
+        {"metric_id": "T3", "what": "A long sentence in the first paragraph."},  # not a vision check: dropped
+        *[{"metric_id": "J10", "what": f"Icon {n} does not match its label."} for n in range(4)],  # capped at 2
+    ]}))
+    out = analyze_general(html, rendered={"findings": [], "screenshot": PNG}, vision_caller=seen,
+                          config=REAL, caller=FakeModel(reply()), judgement=False)
+    cards = [r for r in out["recommendations"] if r.id.startswith("v")]
+    assert [r.type for r in cards] == ["N11", "J10", "J10"] and out["vision_error"] is None
+    assert all(r.advice and r.change is None and r.block_id == "page" for r in cards)
+    assert cards[0].original.startswith("Three buttons") and cards[0].evidence.startswith("model judgement / N11")
+    assert seen.calls[0][-1]["content"][1]["image_url"]["url"].startswith("data:image/png;base64,")
+
+
+def test_no_screenshot_means_no_vision_call_and_a_failing_one_costs_nothing_else():
+    seen = FakeModel(json.dumps({"observations": []}))
+    analyze_general(HTML, vision_caller=seen, config=REAL, caller=FakeModel(reply(*GOOD)), judgement=False)
+    assert seen.calls == []  # the page was not rendered
+
+    def blind(*args, **kwargs):
+        raise ModelCallError("Model server returned HTTP 400.")
+
+    out = analyze_general(HTML, rendered={"findings": [], "screenshot": PNG}, vision_caller=blind,
+                          config=REAL, caller=FakeModel(reply(*GOOD)), judgement=False)
+    assert out["vision_error"] == "Model server returned HTTP 400." and len([r for r in out["recommendations"] if not r.advice]) == 8
+
+
+def test_the_page_shows_one_change_of_each_kind_before_a_second_of_any():
+    links = "".join(f'<p><a href="/guides/topic-{i}.html">click here</a> for topic {i}.</p>' for i in range(1, 4))
+    html = f"<h1>Saving money</h1><p>{LONG}</p>{links}<ul><li>What did you see? What did you hear?</li></ul>"
+    model = FakeModel(reply(
+        *[p("J5", f"a-{i}", {"action": "set_link_text", "text": f"Read about topic {i}"}, "high") for i in range(1, 4)],
+        p("T3", "p-1", {"action": "replace_text", "original": LONG, "value": GOOD_REWRITE}),
+        p("S5", "li-1", {"action": "split_list_item", "items": ["What did you see?", "What did you hear?"]}),
+    ))
+    order = [r.type for r in plan(model, html).recommendations]
+    # One J5 (high), then structure before wording at the same severity, and only then the other two J5.
+    assert order == ["J5", "S5", "T3", "J5", "J5"]
+    assert [r.type for r in plan(model, html, max_changes=3).recommendations] == ["J5", "S5", "T3"]
+
+
+def test_blocks_with_the_same_layout_problem_share_one_card_that_applies_to_all_of_them():
+    html = "<p>One short paragraph.</p><p>Another short one.</p><p>A third one here.</p><p>Small print.</p>"
+    cramped = {"line_height": 1.2, "text_align": "left"}
+    rendered = {"findings": [_layout("L2", f"p-{i}", cramped) for i in (1, 2, 3)] + [_layout("L3", "p-4", {"font_size_px": 12.0})]}
+    out = analyze_general(html, rendered=rendered, config=REAL, caller=FakeModel(reply()), judgement=False)
+    spacing, small = [r for r in out["recommendations"] if not r.advice]
+    assert (spacing.type, spacing.block_id, [c["block_id"] for c in spacing.more_changes]) == ("L2", "p-1", ["p-2", "p-3"])
+    assert "Applies to 3 text blocks." in spacing.rationale and small.more_changes == []
+    edited = spacing.model_copy(update={"status": "edited", "suggestion": "line-height: 1.8"})
+    applied = apply_general(html, [edited, small])
+    assert applied["applied"] == [spacing.id] and applied["skipped"] == []
+    assert applied["adapted_html"].count('style="line-height: 1.8"') == 3 and "font-size" not in applied["adapted_html"]
+
+
+def test_the_models_changes_come_before_the_layout_cards():
+    rendered = {"findings": [_layout("L3", "p-1", {"font_size_px": 12.0})]}
+    out = analyze_general(HTML, rendered=rendered, config=REAL, caller=FakeModel(reply(GOOD[2])), judgement=False)
+    assert [r.type for r in out["recommendations"] if not r.advice] == ["J5", "L3"]
+
+
 def test_without_a_model_the_stand_in_goes_through_the_same_guardrails():
     findings = measure(HTML, uncapped=True)
     result = plan_changes(HTML, findings, config=MOCK, judgement=False)
@@ -153,7 +331,7 @@ def test_a_model_that_cannot_be_reached_is_reported_and_the_findings_still_ship(
 
     monkeypatch.setattr("genui.planner.standin_caller", unreachable)
     out = analyze_general(HTML)
-    assert out["recommendations"] == [] and "Could not reach the model" in out["model_error"]
+    assert [r for r in out["recommendations"] if not r.advice] == [] and "Could not reach the model" in out["model_error"]
     assert {"T3", "J5", "S5"} <= {f["metric_id"] for f in out["findings"]}
 
 
@@ -232,7 +410,7 @@ def test_extra_keys_a_model_adds_to_a_change_do_not_cost_the_proposal():
                              "expected_original": LONG, "block_id": "p-1", "note": "shorter"})
     padded_label = p("J5", "a-1", {"action": "set_link_text", "text": "Read the budget guide", "level": 2, "why": "clear"})
     result = plan(FakeModel(reply(padded, padded_label)))
-    assert [r.type for r in result.recommendations] == ["T3", "J5"] and result.rejected == []
+    assert [r.type for r in result.recommendations] == ["J5", "T3"] and result.rejected == []  # the label before the rewrite
 
 
 def test_a_reply_that_is_cut_off_still_gives_the_proposals_that_arrived_whole(caplog):

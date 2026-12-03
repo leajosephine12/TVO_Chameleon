@@ -149,6 +149,9 @@ def test_8_css_must_sit_inside_the_threshold():
     assert ok("L2", "line-height: 1.2; text-align: left") == ["line-height must be a number from 1.5 to 3."]
     assert "justified" in ok("L2", "line-height: 1.6")[0]
     assert ok("L1", "max-width: 70ch") == []
+    ctx.findings[1]["measured"]["paragraph_spacing"] = 0.7  # the gap to the next paragraph, in line heights
+    assert ok("L2", "line-height: 1.6; text-align: left") == ["margin-bottom must be from 2.25em to 6em."]
+    assert ok("L2", "line-height: 1.6; text-align: left; margin-bottom: 2.4em") == []
     assert "between 30ch and 80ch" in ok("L1", "max-width: 120ch")[0]
 
 

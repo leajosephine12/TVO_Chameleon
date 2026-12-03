@@ -223,7 +223,7 @@ const important = (declarations: string): string =>
  * Turns the general accessibility recommendations (POST /analyze_general) into suggestions.
  * The backend's renderer has already built what each change looks like, so nothing is worked out here:
  * a style change is CSS for the block, and any other change is the HTML that replaces the block.
- * A recommendation is left out when its block is not on the captured page.
+ * A recommendation is left out when its block is not on the captured page. Advice is always kept.
  */
 export function suggestionsFromGeneralRecommendations(
   recommendations: Recommendation[],
@@ -231,26 +231,75 @@ export function suggestionsFromGeneralRecommendations(
 ): Suggestion[] {
   return recommendations.flatMap((rec) => {
     const block = blocks[rec.block_id];
-    if (!block) return [];
-    const patch: Patch | null = rec.preview_css
-      ? { kind: 'css', css: `${block.selector} { ${important(rec.preview_css)} }` }
-      : rec.preview_html
-        ? { kind: 'replaceElement', selector: block.selector, html: rec.preview_html }
-        : null;
-    if (!patch) return [];
+    if (rec.advice) {
+      // Nothing to preview or apply: the card says what was found, and the element is outlined if there is one.
+      return [
+        {
+          ...toSuggestion(rec, { kind: 'css', css: '' }, block),
+          ...(block ? {} : { location: 'Whole page' }),
+          title: rec.title ?? 'Advice',
+          category: CATEGORIES.find((category) => category === rec.category) ?? 'reading',
+          whatWouldChange: 'Nothing changes on the page. This is advice for its author.',
+          patches: [],
+          adviceOnly: true,
+        },
+      ];
+    }
+    const general = {
+      title: rec.title ?? 'Suggested change',
+      category: CATEGORIES.find((category) => category === rec.category) ?? 'reading',
+    };
+    if (rec.preview_css) {
+      const style = (selector: string): Patch => ({
+        kind: 'css',
+        css: `${selector} { ${important(rec.preview_css ?? '')} }`,
+      });
+      const whatWouldChange = `Add the style "${rec.suggestion}".`;
+      // A page-wide style (too many fonts) has no block: it goes on the body, where the backend applies it.
+      if (rec.block_id === 'page') {
+        return [
+          {
+            ...toSuggestion(rec, style('body'), undefined),
+            ...general,
+            location: 'Whole page',
+            whatWouldChange,
+          },
+        ];
+      }
+      // A layout fix shared by several blocks is one card for each lesson tab they are in, because only one
+      // tab is on screen at a time: a card for blocks in three tabs would show its change in one of them.
+      const covered = [block, ...(rec.more_changes ?? []).map((change) => blocks[change.block_id])].filter(
+        (b): b is PageBlock => b !== undefined,
+      );
+      const byTab = new Map<string | null, PageBlock[]>();
+      covered.forEach((b) => byTab.set(b.tabId, [...(byTab.get(b.tabId) ?? []), b]));
+      return Array.from(byTab.values(), (group, index) => {
+        const selector = group.map((b) => b.selector).join(', ');
+        return {
+          ...toSuggestion(rec, style(selector), group[0]),
+          ...general,
+          ...(group.length > 1 && { location: `${group.length} text blocks`, excerpt: undefined }),
+          // "@2", "@3": the same recommendation in another tab (see `placed` in analysisReviewRepository.ts).
+          id: index === 0 ? rec.id : `${rec.id}${PART}${index + 1}`,
+          targetSelector: selector,
+          whatWouldChange,
+        };
+      });
+    }
+    if (!block || !rec.preview_html) return [];
+    const patch: Patch = { kind: 'replaceElement', selector: block.selector, html: rec.preview_html };
     return [
       {
         ...toSuggestion(rec, patch, block),
-        title: rec.title ?? 'Suggested change',
-        category: CATEGORIES.find((category) => category === rec.category) ?? 'reading',
-        whatWouldChange:
-          patch.kind === 'css'
-            ? `Add the style "${rec.suggestion}".`
-            : 'Change this part of the page as shown below.',
+        ...general,
+        whatWouldChange: 'Change this part of the page as shown below.',
       },
     ];
   });
 }
+
+/** Separates a recommendation's id from the number of the lesson tab its card is for, as in "r3@2". */
+export const PART = '@';
 
 /** True when the recommendation needs the backend's CSS instead of an element on the page. */
 export const isPageWide = (rec: Recommendation): boolean => PAGE_WIDE_TYPES.includes(rec.type);

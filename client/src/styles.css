@@ -684,6 +684,8 @@ p {
 .change-text {
   font-size: 13px;
   overflow-wrap: anywhere;
+  /* Keep the line breaks of a split paragraph, a list or numbered steps; without them "After" reads like "Now". */
+  white-space: pre-line;
 }
 
 .emphasis-italic {

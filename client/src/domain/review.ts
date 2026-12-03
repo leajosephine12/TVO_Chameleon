@@ -37,6 +37,8 @@ export interface Suggestion {
   /** The lesson tab the suggestion is in. Null or missing when it applies to the whole page or the page has no tabs. */
   tabId?: string | null;
   patches: Patch[];
+  /** True when nothing changes on the page: `before` is what was found and `after` what its author should do. */
+  adviceOnly?: boolean;
 }
 
 /** A tab of a lesson, such as "Minds On". Only one tab's content is visible at a time. */

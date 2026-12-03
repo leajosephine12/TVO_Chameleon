@@ -22,6 +22,8 @@ Structural changes (rebuild the content of ONE block in a fixed, renderer-define
 - add_heading_before: {"heading", "level", "expected_original"}  a heading placed in front of the block
 - stop_autoplay:     {}  removes autoplay from a video/audio element and shows its controls
 - split_list:        {"groups": [{"label", "item_ids": [...]}, ...], "level"?}  one list becomes several, each under a heading
+- split_list_item:   {"items": [...], "expected_original"}  one list item becomes several, same words (no rewriting)
+- add_image_label:   {"label"}  a visible text label right after an image or icon that has no text next to it
 
 There is deliberately no way to send HTML, run an arbitrary DOM operation, delete an element or move one.
 expected_original is a precondition: the block's text as the backend saw it. If the live text differs
@@ -303,11 +305,34 @@ class SplitList(_Structural):
         return self
 
 
+class SplitListItem(_Structural):
+    """Cut one list item that holds several sentences into several items. The words are not changed."""
+
+    block_id: TargetId
+    action: Literal["split_list_item"] = "split_list_item"
+    items: list[PlainText] = Field(min_length=2, max_length=MAX_PARTS)
+    expected_original: Original
+
+    @model_validator(mode="after")
+    def _same_words(self) -> "SplitListItem":
+        if " ".join(" ".join(self.items).split()) != " ".join(self.expected_original.split()):
+            raise ValueError("the items must contain exactly the words of expected_original, in order, with nothing added or removed.")
+        return self
+
+
+class AddImageLabel(_Structural):
+    """Put a visible text label right after an image or icon that has no text next to it. The image is unchanged."""
+
+    block_id: TargetId
+    action: Literal["add_image_label"] = "add_image_label"
+    label: Label
+
+
 Change = Annotated[
     Union[
         ReplaceText, SetStyle, TextToList, SplitIntoSteps, AddButtonLabel, GroupMenuItems,
         SetLinkText, SetButtonLabel, SetAltText, AddSectionHeading,
-        SplitParagraph, ExplainTerm, AddHeadingBefore, StopAutoplay, SplitList,
+        SplitParagraph, ExplainTerm, AddHeadingBefore, StopAutoplay, SplitList, SplitListItem, AddImageLabel,
     ],
     Field(discriminator="action"),
 ]
@@ -316,6 +341,7 @@ STRUCTURAL_ACTIONS = (
     "text_to_list", "split_into_steps", "add_button_label", "group_menu_items",
     "set_link_text", "set_button_label", "set_alt_text", "add_section_heading",
     "split_paragraph", "explain_term", "add_heading_before", "stop_autoplay", "split_list",
+    "split_list_item", "add_image_label",
 )
 
 
