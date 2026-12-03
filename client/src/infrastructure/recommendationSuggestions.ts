@@ -5,6 +5,12 @@ import { collapseWhitespace, textOfHtml, type PageBlock } from './pageBlocks';
 /** Recommendations that describe the whole page. Their CSS comes from the backend's /adapted call. */
 const PAGE_WIDE_TYPES = ['typography', 'spacing', 'color', 'layout', 'emphasis'];
 
+/**
+ * Level 3 types that add something to the page. They are listed for review, but have no preview yet:
+ * the backend's `suggestion` only describes the addition, and its markup comes from /adapted with level 3.
+ */
+const ADDITION_TYPES = ['table_of_contents', 'visual_signpost', 'flowchart'];
+
 const TITLES: Record<string, string> = {
   italic_text: 'Italic text',
   underline_text: 'Underlined text',
@@ -17,6 +23,8 @@ const TITLES: Record<string, string> = {
   long_sentence: 'Sentence is long',
   difficult_word: 'Wording may be difficult',
   line_spacing: 'Lines are close together',
+  table_of_contents: 'Add a table of contents',
+  visual_signpost: 'Add a visual signpost',
 };
 
 /** The tags the backend reports for each element-level type (ITALIC_TAGS and "u" in adaptation_engine.py). */
@@ -54,6 +62,10 @@ const ELEMENT_NAMES: Record<string, string> = {
   strong: 'Bold text',
   b: 'Bold text',
 };
+
+//  * A level 3 suggestion that adds something to the page. It starts with no patches; the repository fills them
+//  * in from the backend's /adapted call (see additionPatches).
+export const isAddition = (rec: Recommendation): boolean => ADDITION_TYPES.includes(rec.type);
 
 /** A block id looks like "p-3": its tag, then its position in the page. Falls back to a neutral name. */
 export function describeElement(tagOrBlockId: string): string {
@@ -150,10 +162,26 @@ function toSuggestion(rec: Recommendation, patch: Patch, block: PageBlock | unde
 }
 
 /**
+ * A level 3 suggestion that adds something to the page. It is shown for review with the backend's
+ * description of the change, and has no patches, so approving it changes nothing in the preview yet.
+ */
+function additionSuggestion(rec: Recommendation, block: PageBlock | undefined): Suggestion {
+  const wholePage = rec.block_id === 'page';
+  const target = wholePage ? undefined : block;
+  return {
+    ...toSuggestion(rec, { kind: 'css', css: '' }, target),
+    location: wholePage ? 'Whole page' : describeElement(block?.tag ?? rec.block_id),
+    whatWouldChange: rec.suggestion,
+    patches: [],
+  };
+}
+
+/**
  * Turns the backend's recommendations into suggestions for the review panel.
  * A recommendation is left out when its change cannot be applied to the page, for example when its block is
  * not the element the backend meant or the model quoted text that is not in one piece in the block, so
- * every suggestion shown can be previewed.
+ * every suggestion shown can be previewed. The exception is an addition (level 3), which is listed
+ * without a preview.
  */
 export function suggestionsFromRecommendations(
   recommendations: Recommendation[],
@@ -162,6 +190,7 @@ export function suggestionsFromRecommendations(
 ): Suggestion[] {
   return recommendations.flatMap((rec) => {
     const block = blocks[rec.block_id];
+    if (ADDITION_TYPES.includes(rec.type)) return [additionSuggestion(rec, block)];
     const patch = patchFor(rec, block, pageCss);
     return patch ? [toSuggestion(rec, patch, block)] : [];
   });
