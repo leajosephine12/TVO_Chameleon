@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  defaultGroupId,
   groupSuggestions,
   standardLessonTabs,
   suggestionsInGroup,
@@ -114,5 +115,20 @@ describe('suggestionsInGroup', () => {
 
   it('returns every suggestion when there are no groups', () => {
     expect(suggestionsInGroup(suggestions, [], '')).toHaveLength(3);
+  });
+});
+
+describe('defaultGroupId', () => {
+  it('opens on the first group that has suggestions, not an empty first tab', () => {
+    const groups = [
+      { id: 'mindsOn', label: 'Minds On', count: 0 },
+      { id: 'action', label: 'Action', count: 3 },
+    ];
+    expect(defaultGroupId(groups)).toBe('action');
+  });
+
+  it('falls back to the first group when none has suggestions, and to nothing without groups', () => {
+    expect(defaultGroupId([{ id: 'mindsOn', label: 'Minds On', count: 0 }])).toBe('mindsOn');
+    expect(defaultGroupId([])).toBe('');
   });
 });

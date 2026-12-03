@@ -478,14 +478,15 @@ p {
   container-type: inline-size;
 }
 
-/* In a narrow panel the counts make way, so the button names are never cut off. */
+/* In a narrow panel the buttons wrap onto a second line rather than drop their counts: the count is how a
+   reviewer on a phone sees which tab has suggestions. */
 @container (max-width: 420px) {
-  .group-count {
-    display: none;
+  .group-tabs {
+    flex-wrap: wrap;
   }
 
   .group-tab {
-    padding: 4px;
+    padding: 4px 8px;
   }
 }
 

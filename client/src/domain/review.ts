@@ -136,6 +136,14 @@ export function groupSuggestions(lessonTabs: LessonTab[], suggestions: Suggestio
     : groups;
 }
 
+/**
+ * The group a page opens on before the reviewer picks one: the first that has suggestions, so the panel does
+ * not open on an empty tab (often Minds On) while the suggestions are under another. Empty when there are no groups.
+ */
+export function defaultGroupId(groups: SuggestionGroup[]): string {
+  return (groups.find((group) => group.count > 0) ?? groups[0])?.id ?? '';
+}
+
 /** The group a suggestion belongs to. */
 export const groupIdOf = (suggestion: Suggestion): string => suggestion.tabId ?? WHOLE_PAGE_GROUP_ID;
 

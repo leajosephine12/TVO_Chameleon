@@ -248,3 +248,17 @@ describe('stableRecommendationIds', () => {
     expect(ids.get('r9')).toBe(`${ids.get('r2')}~2`);
   });
 });
+
+describe('priority', () => {
+  it('reads a severity in any case, and treats one outside the contract as medium', () => {
+    const html = '<em data-cid="a">this</em>';
+    const italic = { block_id: 'em-1', type: 'italic_text', suggestion: '<strong>this</strong>' };
+    const priorityFor = (severity: string) =>
+      suggestionsFor(html, [
+        recommendation({ ...italic, severity: severity as Recommendation['severity'] }),
+      ])[0].priority;
+
+    expect(priorityFor('High')).toBe('high');
+    expect(priorityFor('critical')).toBe('medium');
+  });
+});

@@ -127,6 +127,16 @@ function describeChange(rec: Recommendation, patch: Patch): string {
   }
 }
 
+const PRIORITIES: Priority[] = ['high', 'medium', 'low'];
+
+/** The model can answer with a severity outside the contract ("critical", "High"); that must not show as "undefined priority". */
+function priorityOf(severity: string): Priority {
+  const normalized = String(severity ?? '')
+    .trim()
+    .toLowerCase();
+  return PRIORITIES.find((priority) => priority === normalized) ?? 'medium';
+}
+
 function toSuggestion(rec: Recommendation, patch: Patch, block: PageBlock | undefined): Suggestion {
   const isPageWide = PAGE_WIDE_TYPES.includes(rec.type);
   return {
@@ -137,7 +147,7 @@ function toSuggestion(rec: Recommendation, patch: Patch, block: PageBlock | unde
     excerpt: isPageWide ? undefined : block?.text || undefined,
     summary: rec.rationale,
     category: 'reading',
-    priority: rec.severity as Priority,
+    priority: priorityOf(rec.severity),
     wcagCheck: null,
     evidence: rec.evidence,
     whatWouldChange: describeChange(rec, patch),

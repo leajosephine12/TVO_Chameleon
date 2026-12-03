@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { latestCapturePerLink, type PageCapture } from '../domain/capture';
 import type { CaptureGateway } from './ports';
 
@@ -18,22 +18,29 @@ export function useCaptures(gateway: CaptureGateway, onCaptured: (capture: PageC
   const [progress, setProgress] = useState<CaptureProgress>(IDLE);
   const [jobId, setJobId] = useState<string | null>(null);
 
+  // Asks the server for its captures again. The server may have been started after the app was opened, so this
+  // runs whenever the reviewer opens the capture menu, not only once.
+  const isMounted = useRef(true);
   useEffect(() => {
-    let cancelled = false;
+    isMounted.current = true;
+    return () => {
+      isMounted.current = false;
+    };
+  }, []);
+  const refresh = useCallback(() => {
     gateway
       .listCaptures()
       .then((list) => {
-        if (cancelled) return;
-        setCaptures(latestCapturePerLink(list));
+        if (!isMounted.current) return;
+        setCaptures((known) => latestCapturePerLink([...list, ...known]));
         setServerReachable(true);
       })
       .catch(() => {
-        if (!cancelled) setServerReachable(false);
+        if (isMounted.current) setServerReachable(false);
       });
-    return () => {
-      cancelled = true;
-    };
   }, [gateway]);
+
+  useEffect(refresh, [refresh]);
 
   useEffect(() => {
     if (!jobId) return;
@@ -82,5 +89,5 @@ export function useCaptures(gateway: CaptureGateway, onCaptured: (capture: PageC
     [gateway],
   );
 
-  return { captures, serverReachable, progress, startCapture };
+  return { captures, serverReachable, progress, startCapture, refresh };
 }

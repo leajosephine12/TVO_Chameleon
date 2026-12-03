@@ -19,6 +19,11 @@ export const LAYOUT_UNCHECKED_NOTE =
   'Text size, line spacing and line length were not checked, because the backend could not open the page.';
 export const ANALYSIS_UNAVAILABLE_NOTE =
   'Suggestions could not be loaded for this page because the analysis service did not answer. You can still view the page.';
+/** Shown when some page-wide checks were found but their change could not be previewed, so they are not listed. */
+export const pageWideSkippedNote = (count: number): string =>
+  `${count === 1 ? 'One page-wide check' : `${count} page-wide checks`} could not be previewed, so ${
+    count === 1 ? 'it is' : 'they are'
+  } not listed. ${count === 1 ? 'It' : 'They'} will be tried again when you come back to this page.`;
 
 /** What the backend is given to build a page-wide rule's CSS. That CSS does not depend on the page. */
 const STUB_PAGE = '<html><head></head><body><p>Text</p></body></html>';
@@ -34,13 +39,16 @@ const DYSLEXIA_VERSION_ID = 'dyslexia';
 interface Found {
   suggestions: Suggestion[];
   note: string;
-  /** True when the analysis could not be run at all, so the next visit to the page should try again. */
-  failed?: boolean;
+  /**
+   * True when the result is incomplete: the analysis could not be run at all, or part of it failed. It is not
+   * kept, so the next visit to the page tries again.
+   */
+  retry?: boolean;
 }
 
 const notRun = (error: unknown): Found => {
   console.warn('The analysis could not be run:', error);
-  return { suggestions: [], note: ANALYSIS_UNAVAILABLE_NOTE, failed: true };
+  return { suggestions: [], note: ANALYSIS_UNAVAILABLE_NOTE, retry: true };
 };
 
 /** What a page's suggestions need besides the change itself: the page they are on and its lesson tabs. */
@@ -80,12 +88,17 @@ const fetchText = async (url: string): Promise<string> => {
 /**
  * The `src` of the frame that holds a captured lesson, such as "frames/f0.html", or null if the page has none.
  * The capture tool copies embedded lessons next to the page, and the lesson is what the backend should read.
+ *
+ * Only the learning-activity lesson (the frame with id "la_iframe", as in lessonFrame.js on the server)
+ * counts. Course pages embed many lesson previews and other pages embed widgets; those pages are reviewed
+ * as themselves, not as whichever embed happens to come first.
  */
 export function findLessonFrame(pageHtml: string): string | null {
   const frame = new DOMParser()
     .parseFromString(pageHtml, 'text/html')
-    .querySelector('iframe[src^="frames/"]');
-  return frame?.getAttribute('src') ?? null;
+    .querySelector('iframe#la_iframe[src^="frames/"]');
+  const src = frame?.getAttribute('src') ?? null;
+  return src && /^frames\/f\d+\.html$/.test(src) ? src : null;
 }
 
 /**
@@ -103,17 +116,29 @@ export function createAnalysisReviewRepository(
   async function dyslexiaSuggestions(html: string, placement: Placement): Promise<Found> {
     const { recommendations } = await analysis.analyze(html);
 
-    // Page-wide rules are previewed with the CSS the backend would inject for each of them.
+    // Page-wide rules are previewed with the CSS the backend would inject for each of them. One rule whose CSS
+    // could not be built is left out (it has nothing to preview); it must not take the other suggestions with it.
+    // The panel says how many were left out, and the next visit tries them again.
     const pageCss: Record<string, string> = {};
+    let skipped = 0;
     await Promise.all(
       recommendations.filter(isPageWide).map(async (rec) => {
-        const adaptation = await analysis.adapt(STUB_PAGE, [{ ...rec, status: 'accepted' }]);
-        pageCss[rec.id] = adaptation.injectedCss;
+        try {
+          const adaptation = await analysis.adapt(STUB_PAGE, [{ ...rec, status: 'accepted' }]);
+          pageCss[rec.id] = adaptation.injectedCss;
+        } catch (error) {
+          skipped += 1;
+          console.warn(`The CSS for "${rec.type}" could not be built, so it is left out:`, error);
+        }
       }),
     );
 
     const suggestions = suggestionsFromRecommendations(recommendations, indexBlocks(html), pageCss);
-    return { suggestions: placed(suggestions, recommendations, placement), note: '' };
+    return {
+      suggestions: placed(suggestions, recommendations, placement),
+      note: skipped > 0 ? pageWideSkippedNote(skipped) : '',
+      retry: skipped > 0,
+    };
   }
 
   async function generalSuggestions(html: string, htmlUrl: string, placement: Placement): Promise<Found> {
@@ -133,8 +158,8 @@ export function createAnalysisReviewRepository(
   /**
    * What each analysis found for each page, kept for as long as the app is open. The language model can take
    * minutes, so going back to a page that was already analysed must not run it again. An analysis that could
-   * not be run (the backend was down) is not kept, so the next visit tries that one again; the other
-   * version's result stays, with the ids its decisions were saved under.
+   * not be run (the backend was down) or only partly ran is not kept, so the next visit tries that one again;
+   * the other version's result stays, with the ids its decisions were saved under.
    */
   const results = new Map<string, Promise<Found>>();
   function once(key: string, run: () => Promise<Found>): Promise<Found> {
@@ -142,7 +167,7 @@ export function createAnalysisReviewRepository(
     if (!result) {
       result = run().catch(notRun);
       results.set(key, result);
-      void result.then((found) => found.failed && results.delete(key));
+      void result.then((found) => found.retry && results.delete(key));
     }
     return result;
   }
@@ -190,12 +215,12 @@ export function createAnalysisReviewRepository(
         return { ...base, targetFrame, lessonTabs, versions: withAnalysis(blankVersions, found) };
       } catch (error) {
         // Without the captured page there is nothing to analyse, so say what is missing instead of failing.
-        const failed = notRun(error);
+        const notAnalysed = notRun(error);
         return {
           ...base,
           versions: withAnalysis(blankVersions, {
-            [GENERAL_VERSION_ID]: failed,
-            [DYSLEXIA_VERSION_ID]: failed,
+            [GENERAL_VERSION_ID]: notAnalysed,
+            [DYSLEXIA_VERSION_ID]: notAnalysed,
           }),
         };
       }
