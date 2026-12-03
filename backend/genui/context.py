@@ -69,6 +69,8 @@ def _describe(block_id: str, tag: Tag, ids: dict[int, str]) -> dict:
         info.update(file_name=src, alt=tag.get("alt", ""))
     if tag.name in {"a", "button", "img", "svg"} or tag.get("role") == "button":
         hints = [tag.get("aria-label"), tag.get("title"), " ".join(tag.get("class", []))]
+        if tag.name in {"img", "svg"} and tag.parent is not None:  # an icon's meaning is often in its wrapper's class
+            hints.append(" ".join(tag.parent.get("class", [])))
         info["hint"] = " ".join(h for h in hints if h)[:120]
     if tag.name in {"ul", "ol"}:
         info["items"] = [

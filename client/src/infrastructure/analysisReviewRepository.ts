@@ -3,6 +3,7 @@ import type { Recommendation } from '../domain/analysis';
 import { standardLessonTabs, type ReviewedPage, type ReviewVersion, type Suggestion } from '../domain/review';
 import { indexBlocks, normalizeHtml, readLessonTabs } from './pageBlocks';
 import {
+  PART,
   isPageWide,
   stableRecommendationIds,
   suggestionsFromGeneralRecommendations,
@@ -64,9 +65,14 @@ function placed(
   idPrefix = '',
 ): Suggestion[] {
   const stableIds = stableRecommendationIds(recommendations);
+  // One recommendation can be several cards, one per lesson tab ("r3", "r3@2"); the part after the id is kept.
+  const stable = (id: string) => {
+    const [recId, part] = id.split(PART);
+    return (stableIds.get(recId) ?? recId) + (part ? PART + part : '');
+  };
   return suggestions.map((s) => ({
     ...s,
-    id: `${pageUrl}#${idPrefix}${stableIds.get(s.id) ?? s.id}`,
+    id: `${pageUrl}#${idPrefix}${stable(s.id)}`,
     tabId: s.tabId && knownTabIds.has(s.tabId) ? s.tabId : null,
   }));
 }

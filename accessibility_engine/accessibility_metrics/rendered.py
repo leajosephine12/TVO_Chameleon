@@ -34,9 +34,11 @@ _MEASURE_JS = """
     fonts.add(cs.fontFamily.split(',')[0].trim().toLowerCase());
     colours.add(cs.color);
     // Paragraph spacing: the gap to the next paragraph, as a multiple of this one's line height (L2).
+    // From the two margins, not from positions on screen: a paragraph in a hidden lesson tab has no position,
+    // but its style is still known. Margins between paragraphs collapse, so the gap is the larger of the two.
     const next = el.nextElementSibling;
     const gap = tag === 'p' && next && next.tagName === 'P'
-      ? (next.getBoundingClientRect().top - el.getBoundingClientRect().bottom) / (lh * px) : null;
+      ? Math.max(parseFloat(cs.marginBottom) || 0, parseFloat(getComputedStyle(next).marginTop) || 0) / (lh * px) : null;
     blocks.push({
       ...(gap === null ? {} : { paragraph_spacing: Math.round(gap * 100) / 100 }),
       block_id: tag + '-' + counts[tag],

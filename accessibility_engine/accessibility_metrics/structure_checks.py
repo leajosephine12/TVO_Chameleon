@@ -45,6 +45,16 @@ def _text(tag: Tag) -> str:
     return tag.get_text(" ", strip=True)
 
 
+def _is_icon(el: Tag) -> bool:
+    """An inline SVG, an image with no alt text, or one whose file, class or parent's class says 'icon'.
+    An image with real alt text is content (a photo, a banner, a card): J12 checks its alt, and it needs no label.
+    ponytail: no sizes here (static DOM); use the rendered width in rendered.py if small unnamed icons are missed."""
+    if el.name == "svg" or not (el.get("alt") or "").strip():
+        return True
+    names = [el.get("src") or "", *el.get("class", []), *(el.parent.get("class", []) if el.parent else [])]
+    return "icon" in " ".join(names).lower()
+
+
 def structure_checks(html: str, url: str | None = None, max_per_metric: int = MAX_PER_METRIC) -> dict:
     soup = BeautifulSoup(html, "html.parser")
     ids = _index(soup)
@@ -117,7 +127,7 @@ def structure_checks(html: str, url: str | None = None, max_per_metric: int = MA
         if holder is not None:
             if not _text(holder):
                 add("J11", holder, {"control": holder.name}, "Control's only content is an image.")
-        elif el.parent is not None and not _text(el.parent):
+        elif el.parent is not None and not _text(el.parent) and _is_icon(el):
             add("L11", el, {"element": el.name}, "Icon has no adjacent text.")
 
     # J12 alt text quality

@@ -60,6 +60,8 @@ def test_text_metrics():
 def test_structure_checks():
     found = {f["metric_id"] for f in structure_checks(HTML, url="https://tvo.org/a/b/c/d")["findings"]}
     assert "J9" in found                                     # two menu labels that differ by one word
+    banner = '<h1><img src="b.png" alt="Minds On"></h1><div class="reflection_icon"><img src="x9.png" alt="Think"></div>'
+    assert [f["block_id"] for f in structure_checks(banner)["findings"] if f["metric_id"] == "L11"] == ["img-2"]
     titled = "<html><head><title>Grade 4 Mathematics</title></head><body><h1>Welcome back</h1></body></html>"
     assert "J4" in {f["metric_id"] for f in structure_checks(titled)["findings"]}
     assert {"S2", "S3", "S5", "T8", "J5", "J11", "J12", "J14", "N1", "N2", "N6", "N8", "L11", "M1", "M2"} <= found

@@ -207,17 +207,30 @@ describe('general accessibility recommendations', () => {
     ]);
     expect(pageWide.location).toBe('Whole page');
 
-    const [shared] = suggestionsFromGeneralRecommendations(
-      [recommendation({ type: 'L2', preview_css: 'line-height: 1.5', more_changes: [{ block_id: 'p-9' }] })],
-      { ...blocks, 'p-9': { ...blocks['p-1'], selector: '[data-cid="z"]' } },
+    const inTab = (cid: string, tabId: string | null) => ({
+      ...blocks['p-1'],
+      selector: `[data-cid="${cid}"]`,
+      tabId,
+    });
+    const shared = suggestionsFromGeneralRecommendations(
+      [
+        recommendation({
+          id: 'r4',
+          type: 'L2',
+          preview_css: 'line-height: 1.5',
+          more_changes: [{ block_id: 'p-8' }, { block_id: 'p-9' }, { block_id: 'p-404' }],
+        }),
+      ],
+      { 'p-1': inTab('a', 'minds-on'), 'p-8': inTab('y', 'action'), 'p-9': inTab('z', 'minds-on') },
     );
-    expect(shared.patches).toEqual([
+    // One card per lesson tab, each styling and outlining only the blocks in that tab.
+    expect(shared.map((s) => [s.id, s.tabId, s.location, s.targetSelector])).toEqual([
+      ['r4', 'minds-on', '2 text blocks', '[data-cid="a"], [data-cid="z"]'],
+      ['r4@2', 'action', 'Paragraph', '[data-cid="y"]'],
+    ]);
+    expect(shared[0].patches).toEqual([
       { kind: 'css', css: '[data-cid="a"], [data-cid="z"] { line-height: 1.5 !important; }' },
     ]);
-    expect(shared).toMatchObject({
-      location: '2 text blocks',
-      targetSelector: '[data-cid="a"], [data-cid="z"]',
-    });
 
     const [advice] = suggestionsFromGeneralRecommendations(
       [recommendation({ type: 'N6', block_id: 'page', title: 'More than one main menu', advice: true })],
