@@ -14,6 +14,8 @@ export function useReviewSession(repository: ReviewRepository, page: ReviewedPag
 
   useEffect(() => {
     let cancelled = false;
+    // A message about the previous page (a decision that failed, a review that did not load) is not about this one.
+    setError(null);
     repository
       .loadSession(page)
       .then((loaded) => {
@@ -24,7 +26,18 @@ export function useReviewSession(repository: ReviewRepository, page: ReviewedPag
       .catch(() => {
         if (cancelled) return;
         setError('The review could not be loaded.');
-        setLoadedPageUrl(page.url); // nothing more is coming for this page
+        // Nothing more is coming for this page. The previous page's suggestions must not be shown as this
+        // page's, so keep only the versions (for the panel's layout) with nothing in them.
+        setSession(
+          (previous) =>
+            previous && {
+              ...previous,
+              targetFrame: null,
+              lessonTabs: [],
+              versions: previous.versions.map((v) => ({ ...v, suggestions: [] })),
+            },
+        );
+        setLoadedPageUrl(page.url);
       });
     return () => {
       cancelled = true;

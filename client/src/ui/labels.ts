@@ -22,6 +22,13 @@ export const STATUS_LABEL: Record<ReviewStatus, string> = {
   rejected: 'Rejected',
 };
 
+/** Advice changes nothing on the page, so a decision on it is not an approval. */
+export const ADVICE_STATUS_LABEL: Record<ReviewStatus, string> = {
+  open: 'Open',
+  approved: 'Noted',
+  rejected: 'Dismissed',
+};
+
 export const WCAG_CHECK_LABEL: Record<WcagCheck, string> = {
   pass: 'WCAG check: pass',
   fail: 'WCAG check: fail',

@@ -1,6 +1,6 @@
 import { useEffect, useRef, type ReactNode } from 'react';
 import { statusOf, type Decisions, type Suggestion } from '../domain/review';
-import { PRIORITY_LABEL, STATUS_LABEL } from './labels';
+import { ADVICE_STATUS_LABEL, PRIORITY_LABEL, STATUS_LABEL } from './labels';
 
 interface Props {
   suggestions: Suggestion[];
@@ -57,7 +57,11 @@ export function SuggestionList({ suggestions, decisions, selectedId, onSelect, r
                   <span className="row-priority">{PRIORITY_LABEL[suggestion.priority]} priority</span>
                 </small>
               </span>
-              <span className={`status status-${status}`}>{STATUS_LABEL[status]}</span>
+              <span className={`status status-${status}`}>
+                {suggestion.adviceOnly && status !== 'open'
+                  ? ADVICE_STATUS_LABEL[status]
+                  : STATUS_LABEL[status]}
+              </span>
             </button>
             {isSelected && renderDetail(suggestion)}
           </li>

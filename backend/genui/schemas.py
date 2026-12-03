@@ -8,7 +8,8 @@ from typing import Annotated, Literal, Union, get_args
 
 from app.model.adapted_ui_spec import (
     AddButtonLabel, AddHeadingBefore, AddSectionHeading, ExplainTerm, GroupMenuItems, PlainText, SetAltText,
-    SetButtonLabel, SetLinkText, SetStyle, SplitIntoSteps, SplitList, SplitParagraph, StopAutoplay, TextToList,
+    AddImageLabel, SetButtonLabel, SetLinkText, SetStyle, SplitIntoSteps, SplitList, SplitListItem, SplitParagraph,
+    StopAutoplay, TextToList,
 )
 from app.schemas import Recommendation
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
@@ -28,6 +29,7 @@ ModelChange = Annotated[
     Union[
         RewriteText, SetStyle, TextToList, SplitIntoSteps, AddButtonLabel, GroupMenuItems, SetLinkText,
         SetButtonLabel, SetAltText, AddSectionHeading, SplitParagraph, ExplainTerm, AddHeadingBefore, StopAutoplay, SplitList,
+        SplitListItem, AddImageLabel,
     ],
     Field(discriminator="action"),
 ]
@@ -58,3 +60,5 @@ class A11yRecommendation(Recommendation):
     change: dict | None = Field(default=None, description="The typed page change (a GenUI spec change)")
     preview_html: str | None = Field(default=None, description="What replaces the block on the page, built by the renderer")
     preview_css: str | None = Field(default=None, description="CSS declarations for a set_style change")
+    more_changes: list[dict] = Field(default_factory=list, description="The same change on other blocks, for a card that covers several (layout fixes)")
+    advice: bool = Field(default=False, description="Read-only: something measured that no typed change can fix (advice.py)")

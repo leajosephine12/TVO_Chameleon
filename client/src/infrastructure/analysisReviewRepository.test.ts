@@ -6,7 +6,9 @@ import {
   ANALYSIS_UNAVAILABLE_NOTE,
   LAYOUT_UNCHECKED_NOTE,
   createAnalysisReviewRepository,
+  findLessonFrame,
   MODEL_UNAVAILABLE_NOTE,
+  pageWideSkippedNote,
 } from './analysisReviewRepository';
 
 const LESSON = `<body>
@@ -303,5 +305,71 @@ describe('createAnalysisReviewRepository', () => {
       expect(version.note).toContain(ANALYSIS_UNAVAILABLE_NOTE);
       expect(version.note).not.toContain('ECONNREFUSED');
     }
+  });
+
+  it('keeps the other dyslexia suggestions when the CSS for one page-wide rule cannot be built, says so, and tries again', async () => {
+    serveLesson();
+    const pageWide: Recommendation = {
+      ...ITALIC_IN_ACTION_TAB,
+      id: 'r2',
+      block_id: 'page',
+      type: 'typography',
+      original: '',
+      suggestion: 'Use a sans-serif font.',
+    };
+    const { analyze, analyzeGeneral, gateway } = backendReturning(
+      [ITALIC_IN_ACTION_TAB, pageWide],
+      [ITALIC_IN_ACTION_TAB, pageWide],
+    );
+    gateway.adapt = vi
+      .fn<AnalysisGateway['adapt']>()
+      .mockRejectedValueOnce(new Error('500'))
+      .mockResolvedValue({
+        adaptedHtml: '',
+        injectedCss: 'body { font-family: sans-serif; }',
+        applied: [],
+        skipped: [],
+      });
+    const repository = createAnalysisReviewRepository(fallback, gateway, samplePage);
+    const dyslexiaOf = (session: Awaited<ReturnType<ReviewRepository['loadSession']>>) =>
+      session.versions.find((v) => v.id === 'dyslexia');
+
+    const first = dyslexiaOf(await repository.loadSession(capturedPage));
+    expect(first?.suggestions.map((s) => s.title)).toEqual(['Italic text']);
+    expect(first?.note).toContain(pageWideSkippedNote(1));
+    expect(first?.note).not.toContain(ANALYSIS_UNAVAILABLE_NOTE);
+
+    // The incomplete result is not kept, so coming back runs the dyslexia analysis again and finds the rule.
+    const second = dyslexiaOf(await repository.loadSession(capturedPage));
+    expect(second?.suggestions.map((s) => s.title)).toEqual(['Italic text', 'Font and text size']);
+    expect(second?.note).not.toContain(pageWideSkippedNote(1));
+    expect(analyze).toHaveBeenCalledTimes(6); // three levels, twice
+    expect(analyzeGeneral).toHaveBeenCalledTimes(1);
+  });
+
+  it('counts the page-wide checks that were left out', () => {
+    expect(pageWideSkippedNote(1)).toMatch(
+      /^One page-wide check could not be previewed, so it is not listed\./,
+    );
+    expect(pageWideSkippedNote(2)).toMatch(
+      /^2 page-wide checks could not be previewed, so they are not listed\./,
+    );
+  });
+});
+
+describe('findLessonFrame', () => {
+  it('finds the learning activity lesson', () => {
+    expect(findLessonFrame('<iframe id="la_iframe" src="frames/f0.html"></iframe>')).toBe('frames/f0.html');
+  });
+
+  it("does not take a course page's first lesson preview for the page", () => {
+    const coursePage = `
+      <iframe id="u1_l1_iframe" src="frames/f0.html"></iframe>
+      <iframe id="u1_l2_iframe" src="frames/f1.html"></iframe>`;
+    expect(findLessonFrame(coursePage)).toBeNull();
+  });
+
+  it('ignores a lesson frame that points anywhere but the copied frames', () => {
+    expect(findLessonFrame('<iframe id="la_iframe" src="frames/../../x.html"></iframe>')).toBeNull();
   });
 });
