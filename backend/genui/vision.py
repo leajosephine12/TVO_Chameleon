@@ -16,7 +16,7 @@ from accessibility_metrics.thresholds import THRESHOLDS
 from app.model.client import call_model
 from app.model.config import ModelConfig
 from app.model.guards import extract_json
-from app.model.level3_future.adapted_ui_spec import PlainText
+from app.model.adapted_ui_spec import PlainText
 from app.model.prompts import attach_image
 from app.model.runner import ModelOutputError
 from pydantic import BaseModel, StringConstraints, ValidationError
