@@ -8,6 +8,7 @@ import {
   createAnalysisReviewRepository,
   findLessonFrame,
   MODEL_UNAVAILABLE_NOTE,
+  pageWideSkippedNote,
 } from './analysisReviewRepository';
 
 const LESSON = `<body>
@@ -227,7 +228,7 @@ describe('createAnalysisReviewRepository', () => {
     }
   });
 
-  it('keeps the other dyslexia suggestions when the CSS for one page-wide rule cannot be built', async () => {
+  it('keeps the other dyslexia suggestions when the CSS for one page-wide rule cannot be built, says so, and tries again', async () => {
     serveLesson();
     const pageWide: Recommendation = {
       ...ITALIC_IN_ACTION_TAB,
@@ -237,18 +238,38 @@ describe('createAnalysisReviewRepository', () => {
       original: '',
       suggestion: 'Use a sans-serif font.',
     };
-    const { gateway } = backendReturning([ITALIC_IN_ACTION_TAB, pageWide]);
-    gateway.adapt = async () => {
-      throw new Error('500');
-    };
-
-    const session = await createAnalysisReviewRepository(fallback, gateway, samplePage).loadSession(
-      capturedPage,
+    const { analyze, analyzeGeneral, gateway } = backendReturning(
+      [ITALIC_IN_ACTION_TAB, pageWide],
+      [ITALIC_IN_ACTION_TAB, pageWide],
     );
+    gateway.adapt = vi
+      .fn<AnalysisGateway['adapt']>()
+      .mockRejectedValueOnce(new Error('500'))
+      .mockResolvedValue({ injectedCss: 'body { font-family: sans-serif; }', applied: [], skipped: [] });
+    const repository = createAnalysisReviewRepository(fallback, gateway, samplePage);
+    const dyslexiaOf = (session: Awaited<ReturnType<ReviewRepository['loadSession']>>) =>
+      session.versions.find((v) => v.id === 'dyslexia');
 
-    const dyslexia = session.versions.find((v) => v.id === 'dyslexia');
-    expect(dyslexia?.suggestions.map((s) => s.title)).toEqual(['Italic text']);
-    expect(dyslexia?.note).not.toContain(ANALYSIS_UNAVAILABLE_NOTE);
+    const first = dyslexiaOf(await repository.loadSession(capturedPage));
+    expect(first?.suggestions.map((s) => s.title)).toEqual(['Italic text']);
+    expect(first?.note).toContain(pageWideSkippedNote(1));
+    expect(first?.note).not.toContain(ANALYSIS_UNAVAILABLE_NOTE);
+
+    // The incomplete result is not kept, so coming back runs the dyslexia analysis again and finds the rule.
+    const second = dyslexiaOf(await repository.loadSession(capturedPage));
+    expect(second?.suggestions.map((s) => s.title)).toEqual(['Italic text', 'Font and text size']);
+    expect(second?.note).not.toContain(pageWideSkippedNote(1));
+    expect(analyze).toHaveBeenCalledTimes(2);
+    expect(analyzeGeneral).toHaveBeenCalledTimes(1);
+  });
+
+  it('counts the page-wide checks that were left out', () => {
+    expect(pageWideSkippedNote(1)).toMatch(
+      /^One page-wide check could not be previewed, so it is not listed\./,
+    );
+    expect(pageWideSkippedNote(2)).toMatch(
+      /^2 page-wide checks could not be previewed, so they are not listed\./,
+    );
   });
 });
 
