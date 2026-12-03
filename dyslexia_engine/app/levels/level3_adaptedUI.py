@@ -227,10 +227,29 @@ def _signpost_kind(tag: Tag, kinds: set[str]) -> str | None:
     return None
 
 
+_HIDDEN_CLASSES = {"sr-only", "visually-hidden", "screen-reader-only", "hidden"}
+
+
+def _is_hidden(tag: Tag) -> bool:
+    """True if the tag, or any parent, is hidden from sighted readers (screen-reader-only, display:none, ...)."""
+    for el in [tag, *tag.parents]:
+        if not isinstance(el, Tag):
+            continue
+        classes = set(el.get("class") or [])
+        style = (el.get("style") or "").replace(" ", "").lower()
+        if (classes & _HIDDEN_CLASSES or el.has_attr("hidden")
+                or el.get("aria-hidden") == "true"
+                or "display:none" in style or "visibility:hidden" in style):
+            return True
+    return False
+
+
 def _find_signposts(soup: BeautifulSoup, kinds: set[str]) -> list[tuple[Tag, str]]:
     found, chosen = [], set()
     for tag in soup.find_all(_SIGNPOST_TAGS):
         if any(id(p) in chosen for p in tag.parents) or tag.find(class_="genui-icon"):
+            continue
+        if not visible_text(tag) or _is_hidden(tag):
             continue
         kind = _signpost_kind(tag, kinds)
         if kind:
@@ -469,10 +488,11 @@ def analyze_level3(
         findings["signposts"] = len(signposts)
         for tag, kind, block_id in signposts:
             label = _ICON_LABELS[kind].lower()
+            article = "an" if label[0] in "aeiou" else "a"
             recs.append(_rec(
                 f"r{len(recs) + 1}", block_id, TYPE_SIGNPOST, _first_words(visible_text(tag)),
-                f"Add a {label} icon before this text.",
-                f"This looks like a {label} message; an icon makes it easier to spot.",
+                f"Add {article} {label} icon before this text.",
+                f"This looks like {article} {label} message; an icon makes it easier to spot.",
                 g, "low",
             ))
 
