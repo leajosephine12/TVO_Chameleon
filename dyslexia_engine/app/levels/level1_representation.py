@@ -50,8 +50,24 @@ def _index_blocks(soup: BeautifulSoup) -> dict[str, Tag]:
     return index
 
 
+_NEUTRALIZE = [
+    (re.compile(r"text-decoration[^;]*underline", re.I), "text-decoration: none"),
+    (re.compile(r"font-style\s*:\s*(italic|oblique)", re.I), "font-style: normal"),
+    (re.compile(r"column-count\s*:\s*(?!1\b|auto)\d+", re.I), "column-count: 1"),
+    (re.compile(r"columns\s*:\s*(?!auto)\d+", re.I), "columns: auto"),
+]
+
+
 def _clean_style(style: str) -> str:
-    kept = [d.strip() for d in style.split(";") if d.strip() and not _BAD_INLINE.search(d)]
+    kept = []
+    for d in (p.strip() for p in style.split(";")):
+        if not d:
+            continue
+        for pattern, replacement in _NEUTRALIZE:
+            if pattern.search(d):
+                d = replacement
+                break
+        kept.append(d)
     return "; ".join(kept)
 
 
@@ -63,6 +79,18 @@ def _applied_sections(soup: BeautifulSoup) -> set[str]:
     m = _adapted_marker(soup)
     return set(filter(None, m.get("data-sections", "").split(","))) if m else set()
 
+# this is for an edge case like press the link, enter the page
+# but not explicitly shown
+_HIDDEN_CLASS = re.compile(r"(sr-only|screen-reader|visually-hidden|skip|offscreen|hidden-text)", re.I)
+_HIDDEN_STYLE = re.compile(
+    r"(left|top)\s*:\s*-\d{3,}|clip\s*:\s*rect|clip-path\s*:\s*inset|"
+    r"width\s*:\s*1px|height\s*:\s*1px|display\s*:\s*none|visibility\s*:\s*hidden",
+    re.I,
+)
+
+def _probably_hidden(tag: Tag) -> bool:
+    classes = " ".join(tag.get("class", []))
+    return bool(_HIDDEN_CLASS.search(classes) or _HIDDEN_STYLE.search(tag.get("style", "")))
 
 def analyze_level1(html: str) -> list[Recommendation]:
     soup = BeautifulSoup(html, "html.parser")
@@ -80,9 +108,10 @@ def analyze_level1(html: str) -> list[Recommendation]:
                 evidence=evidence_for("L1.1.7"), severity="low")
         elif tag.name == "u":
             add(block_id=block_id, type="underline_text", original=str(tag),
-            suggestion=f"<strong>{tag.decode_contents()}</strong>",
-            rationale="Underlines make words look closer together. Use bold for emphasis instead.",
-            evidence=evidence_for("L1.1.7"), severity="low")
+                suggestion=f"<strong>{tag.decode_contents()}</strong>",
+                rationale="Underlines make words look closer together. Use bold for emphasis instead.",
+                evidence=evidence_for("L1.1.7"), severity="low")
+
         if tag.has_attr("style") and _BAD_INLINE.search(tag["style"]):
             style = tag["style"]
             ids = []
@@ -90,10 +119,19 @@ def analyze_level1(html: str) -> list[Recommendation]:
                 ids.append("L1.1.7")
             if re.search(r"column", style, re.I):
                 ids.append("L1.3.1")
+
+            rationale = ("This inline style uses italics, underline or columns, "
+                         "which the dyslexia guidelines avoid.")
+            hidden = _probably_hidden(tag)
+            if hidden:
+                rationale += (" This element is probably hidden or only appears on keyboard "
+                              "focus (e.g. a skip link), so you may not see the change on the page.")
+
             add(block_id=block_id, type="inline_style", original=style,
                 suggestion=_clean_style(style),
-                rationale="This inline style uses italics, underline or columns, which the dyslexia guidelines avoid.",
-                evidence=evidence_for(ids), severity="medium")
+                rationale=rationale,
+                evidence=evidence_for(ids),
+                severity="low" if hidden else "medium")
 
     # --- page-wide: one recommendation per rule group -------------------------
     css_text = "" if _adapted_marker(soup) else " ".join(s.get_text() for s in soup.find_all("style"))
