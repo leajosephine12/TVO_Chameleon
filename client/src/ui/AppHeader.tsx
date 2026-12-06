@@ -13,7 +13,7 @@ interface Props {
 /** The one bar across the top: the app's name, what is being reviewed, and who the page is shown as. */
 export function AppHeader({ viewAs, onViewAsChange, children }: Props) {
   return (
-    <header className="app-header">
+    <header data-keep-bg className="app-header">
       <span className="logo" aria-hidden="true" />
       <h1>TVO Chameleon</h1>
       {children}
