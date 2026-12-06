@@ -27,7 +27,7 @@ GENERATE = "generate"
 UNSUPPORTED = "unsupported"
 
 # ---- Tunable values ----------------------------------------------------------
-TOC_MIN_WORDS = 600          # a page counts as "longer" above this many words
+TOC_MIN_WORDS = 400          # a page counts as "longer" above this many words
 TOC_MIN_HEADINGS = 3         # no table of contents for pages with fewer headings
 TOC_HEADING_LEVELS = ["h2", "h3"]
 PROCESS_CUE_PHRASES = ["step 1", "first,", "then", "next,", "finally", "how to", "procedure", "process"]

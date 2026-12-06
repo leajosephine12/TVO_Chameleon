@@ -341,10 +341,9 @@ def check_flowchart_recs(recs: list[Recommendation], *, block_text: dict[str, st
 
 
 def _evidence_from_sources(recs: list[Recommendation]) -> list[Recommendation]:
-    """The model never writes the citation: evidence always comes from Guideline.source."""
+    """The model never writes the citation or the severity: both are set here."""
     g = _by_id().get(FLOWCHART_RULE)
-    return [r.model_copy(update={"evidence": _evidence(g)}) for r in recs] if g else recs
-
+    return [r.model_copy(update={"evidence": _evidence(g), "severity": "medium"}) for r in recs] if g else recs
 
 # internal function for testing (same role as generate_text_recommendations in level 2)
 def generate_flowchart_recommendations(
@@ -378,6 +377,15 @@ def generate_flowchart_recommendations(
         task=TASK, messages=messages, checks=tuple(checks),
         max_retries=max_retries, config=config, transport=transport, caller=caller,
     )
+    if config.mock and blocks:
+        # the mock ignores its input: point each rec at a real candidate so apply can work
+        recs = [
+            r.model_copy(update={
+                "block_id": blocks[i % len(blocks)]["block_id"],
+                "original": blocks[i % len(blocks)]["text"],
+            })
+            for i, r in enumerate(recs)
+        ]
     recs = _evidence_from_sources(recs)
     return renumber(cap_by_severity(recs, max_recommendations), start_id)
 

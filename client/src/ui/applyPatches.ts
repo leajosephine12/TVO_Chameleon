@@ -6,7 +6,23 @@ export const MARKER = 'data-chameleon';
 export const HIGHLIGHT_ATTR = 'data-chameleon-highlight';
 /** The outline's red. It matches --accent in styles.css, which the panel uses for the open suggestion. */
 export const HIGHLIGHT_COLOUR = '#b93a0f';
-const HIGHLIGHT_CSS = `[${HIGHLIGHT_ATTR}] { outline: 3px solid ${HIGHLIGHT_COLOUR} !important; outline-offset: 2px !important; }`;
+
+// const HIGHLIGHT_CSS = `[${HIGHLIGHT_ATTR}] { outline: 3px solid ${HIGHLIGHT_COLOUR} !important; outline-offset: 2px !important; }`;
+
+const HIGHLIGHT_CSS = `
+[${HIGHLIGHT_ATTR}] {
+  outline: 3px solid ${HIGHLIGHT_COLOUR} !important;
+  outline-offset: 2px !important;
+  /* reveal skip links and screen-reader-only text while they are outlined, so the change can be seen */
+  position: static !important;
+  clip: auto !important;
+  clip-path: none !important;
+  width: auto !important;
+  height: auto !important;
+  overflow: visible !important;
+  opacity: 1 !important;
+  visibility: visible !important;
+}`;
 
 type Undo = () => void;
 const undos = new WeakMap<Document, Undo[]>();
