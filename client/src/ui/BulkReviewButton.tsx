@@ -25,14 +25,17 @@ export function BulkReviewButton({ version, decisions, isLoading, onDecide }: Pr
   const optionsId = useId();
   const menuOpen = isOpen && !isLoading;
 
+  const applicable = version.suggestions.filter(
+    (suggestion) => !suggestion.adviceOnly && suggestion.patches.length > 0,
+  );
   const fullyReviewed =
-    version.suggestions.length > 0 &&
-    version.suggestions.every(({ id }) => statusOf(decisions, id) !== 'open');
+    applicable.length > 0 && applicable.every(({ id }) => statusOf(decisions, id) !== 'open');
   const defaultAction = fullyReviewed ? 'deselect' : 'apply';
   const actionId =
     choice?.version === version && choice.decisions === decisions ? choice.action : defaultAction;
   const action = actions[actionId];
-  const targetIds = version.suggestions.flatMap(({ id }) => {
+  const candidates = actionId === 'apply' ? applicable : version.suggestions;
+  const targetIds = candidates.flatMap(({ id }) => {
     const status = statusOf(decisions, id);
     return (action.match === 'reviewed' ? status !== 'open' : status === action.match) ? [id] : [];
   });
@@ -44,6 +47,10 @@ export function BulkReviewButton({ version, decisions, isLoading, onDecide }: Pr
   }
 
   function run() {
+    if (actionId === 'apply') {
+      const count = targetIds.length;
+      if (!window.confirm(`Approve ${count} ${count === 1 ? 'suggestion' : 'suggestions'}?`)) return;
+    }
     setChoice(undefined);
     setIsOpen(false);
     onDecide(targetIds, action.status);

@@ -570,14 +570,15 @@ p {
   container-type: inline-size;
 }
 
-/* In a narrow panel the counts make way, so the button names are never cut off. */
+/* In a narrow panel the buttons wrap onto a second line rather than drop their counts: the count is how a
+   reviewer on a phone sees which tab has suggestions. */
 @container (max-width: 420px) {
-  .group-count {
-    display: none;
+  .group-tabs {
+    flex-wrap: wrap;
   }
 
   .group-tab {
-    padding: 4px;
+    padding: 4px 8px;
   }
 }
 
@@ -775,6 +776,8 @@ p {
 .change-text {
   font-size: 13px;
   overflow-wrap: anywhere;
+  /* Keep the line breaks of a split paragraph, a list or numbered steps; without them "After" reads like "Now". */
+  white-space: pre-line;
 }
 
 .emphasis-italic {

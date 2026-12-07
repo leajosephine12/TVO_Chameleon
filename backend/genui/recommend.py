@@ -30,6 +30,8 @@ def _css_before(f: dict | None) -> str:
         parts.append(f"line-height: {m['line_height']:g}")
     if m.get("text_align") == "justify":
         parts.append("text-align: justify")
+    if "paragraph_spacing" in m:
+        parts.append(f"paragraph gap: {m['paragraph_spacing']:g} x line height")
     if "line_length_chars" in m:
         parts.append(f"about {m['line_length_chars']} characters per line")
     if "font_families" in m:
@@ -53,6 +55,10 @@ def before_after(p: Proposal, change, ctx: Context) -> tuple[str, str]:
         return text, "\n".join(([change.intro] if change.intro else []) + steps)
     if a == "split_paragraph":
         return text, "\n\n".join(change.parts)
+    if a == "split_list_item":
+        return text, "\n".join(f"- {item}" for item in change.items)
+    if a == "add_image_label":
+        return "(an icon with no text)", change.label
     if a == "add_button_label":
         return "(no text, only an icon)", change.label
     if a == "set_link_text":

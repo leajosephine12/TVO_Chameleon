@@ -21,8 +21,16 @@ function CaptureProgressView({
   onPageChange: (page: ReviewedPage) => void;
 }) {
   const [showLog, setShowLog] = useState(false);
-  const steps = captureSteps(progress);
-  if (steps.length === 0) return null;
+  // A link the server turned down never started, so there are no steps to show, only the reason.
+  const neverStarted = progress.status === 'error' && progress.log.length === 0;
+  const steps = neverStarted ? [] : captureSteps(progress);
+  if (steps.length === 0) {
+    return progress.error ? (
+      <p className="error" role="alert">
+        {progress.error}
+      </p>
+    ) : null;
+  }
 
   return (
     <div className="capture-progress">
@@ -72,6 +80,8 @@ interface Props {
   serverReachable: boolean;
   progress: CaptureProgress;
   onCapture: (url: string) => void;
+  /** Called when the pop-up opens, to check the capture server again (it may have been started since). */
+  onOpen: () => void;
   onPageChange: (page: ReviewedPage) => void;
   /** A page that finished capturing after the reviewer moved on, offered here instead of opened. */
   capturedPageToOpen: ReviewedPage | null;
@@ -85,6 +95,7 @@ export function CaptureMenu({
   serverReachable,
   progress,
   onCapture,
+  onOpen,
   onPageChange,
   capturedPageToOpen,
 }: Props) {
@@ -127,7 +138,10 @@ export function CaptureMenu({
         className="capture-open-button"
         aria-expanded={isOpen}
         aria-controls="capture-popover"
-        onClick={() => setIsOpen((open) => !open)}
+        onClick={() => {
+          if (!isOpen) onOpen();
+          setIsOpen(!isOpen);
+        }}
       >
         <svg
           aria-hidden="true"
@@ -159,13 +173,14 @@ export function CaptureMenu({
                 onChange={(e) => setUrl(e.target.value)}
               />
             </label>
-            <button type="submit" className="capture-button" disabled={running || !serverReachable}>
+            {/* Not disabled when the server looked down: it may be running now, and trying says so either way. */}
+            <button type="submit" className="capture-button" disabled={running}>
               Capture
             </button>
           </form>
           {!serverReachable && (
             <p className="capture-note" role="status">
-              Waiting for the capture server to reconnect.
+              The capture server did not answer. Reconnecting automatically…
             </p>
           )}
           <CaptureProgressView

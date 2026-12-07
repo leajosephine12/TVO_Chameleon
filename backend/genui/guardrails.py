@@ -16,7 +16,7 @@ The checks are independent and listed in PROPOSAL_CHECKS, so the README can stat
     11 improves_metric     re-measure the changed page: the finding is gone (or its score lower)
     12 no_regression       re-measure: no other metric gets worse
     13 plain_text_only     (spec) no HTML, a closed list of actions, a closed list of CSS properties and values
-    14 budget              at most N changes per page and M per metric, strongest first
+    14 budget              at most N changes per page and M per metric; one of each metric first, then strongest
     15 no_overlap          no two changes touch the same block, or a block and its parent
 
 13 is enforced by the schema in dyslexia_engine/app/model/adapted_ui_spec.py; 14 and 15 work across proposals (select()).
@@ -25,21 +25,21 @@ import re
 from collections import Counter
 
 from accessibility_metrics.thresholds import THRESHOLDS
-from app.model.level3_future.adapted_renderer import apply_adapted_spec
-from app.model.level3_future.adapted_ui import _find
-from app.model.level3_future.adapted_ui_spec import AdaptedUISpec, ReplaceText, parse_css
+from app.model.adapted_renderer import apply_adapted_spec
+from app.model.adapted_ui import _find
+from app.model.adapted_ui_spec import AdaptedUISpec, ReplaceText, parse_css
 from app.model.guards import lost_facts, numbers_in
 from pydantic import ValidationError
 
 from .context import Context
 from .measure import measure
-from .policy import FORMULA_KEYS, MAX_CHANGES, POLICY, TIER_ORDER
+from .policy import ACTION_RANK, FORMULA_KEYS, HEADING_REWRITES, JUDGEMENT_SCOPES, MAX_CHANGES, POLICY, TIER_ORDER
 from .schemas import Proposal, RewriteText
 
 _SEVERITY_RANK = {"high": 0, "medium": 1, "low": 2}
 _CSS_METRICS = {m for m, p in POLICY.items() if p.actions == ("set_style",)}
 # Counts that must not go up after any change (formula scores are compared per block instead).
-_REGRESSION_METRICS = ("T3", "T4", "S1", "S2", "S3", "S5", "T8", "J5", "J11", "J12", "J14", "N8", "M1")
+_REGRESSION_METRICS = ("T3", "T4", "S1", "S2", "S3", "S5", "T8", "J4", "J5", "J9", "J11", "J12", "J14", "N8", "L11", "M1")
 _GENERIC_HEADINGS = {"introduction", "more", "overview", "section", "heading", "untitled", "part 1", "part 2"}
 _ALT_PREFIXES = ("image of", "picture of", "photo of", "graphic of", "icon of")
 _WORD = re.compile(r"[a-z0-9]+")
@@ -79,6 +79,8 @@ def _items_text(change) -> str:
         return " ".join([change.intro or "", *change.steps])
     if change.action == "split_paragraph":
         return " ".join(change.parts)
+    if change.action == "split_list_item":
+        return " ".join(change.items)
     return ""
 
 
@@ -117,12 +119,16 @@ def scope(p: Proposal, ctx: Context, change) -> list[str]:
         return [] if term in terms else [f"{p.metric_id}: 'term' must be an unexplained abbreviation that appears in block {block}."]
     if policy.scope == "judgement":
         return [] if block in ctx.judgement_blocks else [f"{p.metric_id} judgements must point at one of the listed prose blocks, not {block}."]
+    if policy.scope == "heading":
+        return [] if block in ctx.heading_blocks else [f"{p.metric_id} judgements must point at one of the listed headings, not {block}."]
     return []
 
 
 # ---------- 4-6 the words ----------
 
 def quotes_exact(p: Proposal, ctx: Context, change) -> list[str]:
+    if p.block_id == "page" and change.action == "set_style":
+        return []  # a page-wide style (L12) quotes no text
     if p.block_id not in ctx.index:
         return [f"block {p.block_id} does not exist."]
     text = ctx.text(p.block_id)
@@ -138,6 +144,10 @@ def quotes_exact(p: Proposal, ctx: Context, change) -> list[str]:
 
 
 def facts_preserved(p: Proposal, ctx: Context, change) -> list[str]:
+    if isinstance(p.change, RewriteText) and p.metric_id in HEADING_REWRITES:
+        # A heading is a label in Title Case, so capitals are not names here; its numbers ('Activity 4') still are facts.
+        lost = sorted(numbers_in(p.change.original) - numbers_in(p.change.value))
+        return [f"the heading lost number(s) {', '.join(lost)}. Keep every number."] if lost else []
     if isinstance(p.change, RewriteText):
         before, after = p.change.original, p.change.value
     elif _items_text(change):
@@ -165,6 +175,12 @@ def rewrite_size(p: Proposal, ctx: Context, change) -> list[str]:
     problems = []
     if value == original:
         problems.append("the rewrite is identical to the original.")
+    if p.metric_id in HEADING_REWRITES:  # a whole new heading: the size rule below is for sentences
+        if original != _squash(ctx.text(p.block_id)):
+            problems.append("'original' must be the whole heading.")
+        if value.lower().strip(".:") in _GENERIC_HEADINGS or len(value.split()) > max(8, len(original.split())):
+            problems.append("a heading must name the topic in at most 8 words and not be generic.")
+        return problems
     ratio = len(value) / max(len(original), 1)
     if not 0.4 <= ratio <= 1.8:
         problems.append(f"the rewrite is {'much shorter' if ratio < 0.4 else 'much longer'} than the original; keep the same content.")
@@ -202,6 +218,9 @@ def label_quality(p: Proposal, ctx: Context, change) -> list[str]:
     elif a == "add_button_label":
         if change.label.lower() in THRESHOLDS["J14"]["stoplist"]:
             problems.append("the label must say what the button does.")
+    elif a == "add_image_label":
+        if change.label.lower() in THRESHOLDS["J12"]["stoplist"]:
+            problems.append("the label must say what the icon means, not that it is an image.")
     elif a == "explain_term":
         if _squash(change.explanation).lower() == change.term.lower():
             problems.append("the explanation must say more than the term.")
@@ -250,6 +269,11 @@ def css_policy(p: Proposal, ctx: Context, change) -> list[str]:
                 problems.append(f"line-height must be a number from {t['min_line_height']} to 3.")
         elif measured.get("line_height", t["min_line_height"]) < t["min_line_height"]:
             problems.append(f"line-height must be at least {t['min_line_height']}.")
+        if measured.get("paragraph_spacing", t["min_paragraph_spacing"]) < t["min_paragraph_spacing"]:
+            em = _number(css.get("margin-bottom", ""), "em")
+            least = max(measured.get("line_height", 0), t["min_line_height"]) * t["min_paragraph_spacing"]
+            if em is None or not least - 0.01 <= em <= 6:
+                problems.append(f"margin-bottom must be from {least:.2f}em to 6em.")
     if p.metric_id == "L3" and (v := need("font-size")):
         px = _number(v, "px")
         rem = _number(v, "r?em")
@@ -310,7 +334,7 @@ def _after(ctx: Context) -> list[dict]:
 def improves_metric(p: Proposal, ctx: Context, change) -> list[str]:
     """The re-measure gate: measure the changed page with the same code that found the problem."""
     metric = p.metric_id
-    if metric in _CSS_METRICS or POLICY[metric].scope == "judgement" or ctx.applied_html is None:
+    if metric in _CSS_METRICS or POLICY[metric].scope in JUDGEMENT_SCOPES or ctx.applied_html is None:
         return []  # CSS is checked by css_policy (no browser here); judgement metrics have no code measurement
     after = _after(ctx)
     before = ctx.baseline
@@ -372,14 +396,21 @@ def _overlaps(a, b) -> bool:
 
 
 def select(accepted: list[tuple[Proposal, object]], ctx: Context, max_changes: int = MAX_CHANGES):
-    """Apply the page budget: strongest first, at most max_changes in all, at most the policy's per metric,
-    and no two changes on the same block or on a block and its parent. Returns (kept, dropped [(proposal, reason)])."""
+    """Apply the page budget: one change of each metric before a second of any, strongest first; at most max_changes
+    in all, at most the policy's per metric, and no two changes on the same block or on a block and its parent.
+    Returns (kept in that order, dropped [(proposal, reason)])."""
     def strength(item):
-        p = item[0]
+        p, change = item
         tier = next((f.get("tier", "F") for f in ctx.findings_for(p.metric_id)), "D")
-        return (_SEVERITY_RANK[p.severity], TIER_ORDER.get(tier, 9))
+        return (_SEVERITY_RANK[p.severity], ACTION_RANK.get(change.action, 9), TIER_ORDER.get(tier, 9))
 
     ordered = sorted(accepted, key=strength)  # sorted() is stable, so ties keep the model's order
+    # Take turns between metrics, so twelve long sentences cannot use up the page before a list or a heading is seen.
+    seen, turn = Counter(), {}
+    for p, _ in ordered:
+        seen[p.metric_id] += 1
+        turn[id(p)] = seen[p.metric_id]
+    ordered.sort(key=lambda item: turn[id(item[0])])
     kept, dropped, per_metric, occupied = [], [], Counter(), []
     for p, change in ordered:
         tag = ctx.index[p.block_id] if p.block_id in ctx.index else ctx.soup
@@ -394,6 +425,4 @@ def select(accepted: list[tuple[Proposal, object]], ctx: Context, max_changes: i
             per_metric[p.metric_id] += 1
             if p.block_id != "page":
                 occupied.append(tag)
-    order = {id(p): i for i, (p, _) in enumerate(accepted)}
-    kept.sort(key=lambda item: order[id(item[0])])
     return kept, dropped

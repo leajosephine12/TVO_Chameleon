@@ -5,6 +5,12 @@ import { collapseWhitespace, textOfHtml, type PageBlock } from './pageBlocks';
 /** Recommendations that describe the whole page. Their CSS comes from the backend's /adapted call. */
 const PAGE_WIDE_TYPES = ['typography', 'spacing', 'color', 'layout', 'emphasis'];
 
+/**
+ * Level 3 types that add something to the page. They are listed for review, but have no preview yet:
+ * the backend's `suggestion` only describes the addition, and its markup comes from /adapted with level 3.
+ */
+const ADDITION_TYPES = ['table_of_contents', 'visual_signpost', 'flowchart'];
+
 const TITLES: Record<string, string> = {
   italic_text: 'Italic text',
   underline_text: 'Underlined text',
@@ -17,6 +23,9 @@ const TITLES: Record<string, string> = {
   long_sentence: 'Sentence is long',
   difficult_word: 'Wording may be difficult',
   line_spacing: 'Lines are close together',
+  table_of_contents: 'Add a table of contents',
+  visual_signpost: 'Add a visual signpost',
+  flowchart: 'Add a flowchart',
 };
 
 /** The tags the backend reports for each element-level type (ITALIC_TAGS and "u" in adaptation_engine.py). */
@@ -54,6 +63,10 @@ const ELEMENT_NAMES: Record<string, string> = {
   strong: 'Bold text',
   b: 'Bold text',
 };
+
+//  * A level 3 suggestion that adds something to the page. It starts with no patches; the repository fills them
+//  * in from the backend's /adapted call (see additionPatches).
+export const isAddition = (rec: Recommendation): boolean => ADDITION_TYPES.includes(rec.type);
 
 /** A block id looks like "p-3": its tag, then its position in the page. Falls back to a neutral name. */
 export function describeElement(tagOrBlockId: string): string {
@@ -112,14 +125,36 @@ function patchFor(
   }
 }
 
+const declarationsOf = (style: string): string[] =>
+  style
+    .split(';')
+    .map((declaration) => collapseWhitespace(declaration))
+    .filter(Boolean);
+
+/**
+ * An element's inline style can hold twenty declarations while the change touches one. The review panel shows
+ * only the declarations the change takes out and puts in, not the whole attribute.
+ */
+function styleChange(original: string, suggestion: string): { removed: string[]; added: string[] } {
+  const kept = new Set(declarationsOf(suggestion).map((d) => d.toLowerCase()));
+  const had = new Set(declarationsOf(original).map((d) => d.toLowerCase()));
+  return {
+    removed: declarationsOf(original).filter((d) => !kept.has(d.toLowerCase())),
+    added: declarationsOf(suggestion).filter((d) => !had.has(d.toLowerCase())),
+  };
+}
+
 function describeChange(rec: Recommendation, patch: Patch): string {
   switch (patch.kind) {
     case 'replaceElement':
       return 'Replace the element with the suggested markup.';
-    case 'setStyle':
+    case 'setStyle': {
+      const { removed, added } = styleChange(rec.original, patch.style);
+      if (removed.length && !added.length) return `Remove "${removed.join('; ')}" from the element's style.`;
       return patch.style
         ? `Change the element's style to "${patch.style}".`
         : "Remove the element's inline style.";
+    }
     case 'replaceText':
       return 'Replace the text with the suggested wording.';
     default:
@@ -127,8 +162,27 @@ function describeChange(rec: Recommendation, patch: Patch): string {
   }
 }
 
+const PRIORITIES: Priority[] = ['high', 'medium', 'low'];
+
+/** The model can answer with a severity outside the contract ("critical", "High"); that must not show as "undefined priority". */
+function priorityOf(severity: string): Priority {
+  const normalized = String(severity ?? '')
+    .trim()
+    .toLowerCase();
+  return PRIORITIES.find((priority) => priority === normalized) ?? 'medium';
+}
+
 function toSuggestion(rec: Recommendation, patch: Patch, block: PageBlock | undefined): Suggestion {
   const isPageWide = PAGE_WIDE_TYPES.includes(rec.type);
+  let before = rec.original;
+  let after = rec.suggestion || '(removed)';
+  if (patch.kind === 'setStyle') {
+    const { removed, added } = styleChange(rec.original, patch.style);
+    if (removed.length || added.length) {
+      before = removed.join('; ') || '(none)';
+      after = added.join('; ') || '(removed)';
+    }
+  }
   return {
     id: rec.id,
     // A type with no title yet gets a neutral one rather than its internal code, such as "J5".
@@ -137,12 +191,12 @@ function toSuggestion(rec: Recommendation, patch: Patch, block: PageBlock | unde
     excerpt: isPageWide ? undefined : block?.text || undefined,
     summary: rec.rationale,
     category: 'reading',
-    priority: rec.severity as Priority,
+    priority: priorityOf(rec.severity),
     wcagCheck: null,
     evidence: rec.evidence,
     whatWouldChange: describeChange(rec, patch),
-    before: rec.original,
-    after: rec.suggestion || '(removed)',
+    before,
+    after,
     targetSelector: block?.selector ?? null,
     tabId: isPageWide ? null : (block?.tabId ?? null),
     patches: [patch],
@@ -150,10 +204,26 @@ function toSuggestion(rec: Recommendation, patch: Patch, block: PageBlock | unde
 }
 
 /**
+ * A level 3 suggestion that adds something to the page. It is shown for review with the backend's
+ * description of the change, and has no patches, so approving it changes nothing in the preview yet.
+ */
+function additionSuggestion(rec: Recommendation, block: PageBlock | undefined): Suggestion {
+  const wholePage = rec.block_id === 'page';
+  const target = wholePage ? undefined : block;
+  return {
+    ...toSuggestion(rec, { kind: 'css', css: '' }, target),
+    location: wholePage ? 'Whole page' : describeElement(block?.tag ?? rec.block_id),
+    whatWouldChange: rec.suggestion,
+    patches: [],
+  };
+}
+
+/**
  * Turns the backend's recommendations into suggestions for the review panel.
  * A recommendation is left out when its change cannot be applied to the page, for example when its block is
  * not the element the backend meant or the model quoted text that is not in one piece in the block, so
- * every suggestion shown can be previewed.
+ * every suggestion shown can be previewed. The exception is an addition (level 3), which is listed
+ * without a preview.
  */
 export function suggestionsFromRecommendations(
   recommendations: Recommendation[],
@@ -162,6 +232,7 @@ export function suggestionsFromRecommendations(
 ): Suggestion[] {
   return recommendations.flatMap((rec) => {
     const block = blocks[rec.block_id];
+    if (ADDITION_TYPES.includes(rec.type)) return [additionSuggestion(rec, block)];
     const patch = patchFor(rec, block, pageCss);
     return patch ? [toSuggestion(rec, patch, block)] : [];
   });
@@ -182,7 +253,7 @@ const important = (declarations: string): string =>
  * Turns the general accessibility recommendations (POST /analyze_general) into suggestions.
  * The backend's renderer has already built what each change looks like, so nothing is worked out here:
  * a style change is CSS for the block, and any other change is the HTML that replaces the block.
- * A recommendation is left out when its block is not on the captured page.
+ * A recommendation is left out when its block is not on the captured page. Advice is always kept.
  */
 export function suggestionsFromGeneralRecommendations(
   recommendations: Recommendation[],
@@ -190,26 +261,75 @@ export function suggestionsFromGeneralRecommendations(
 ): Suggestion[] {
   return recommendations.flatMap((rec) => {
     const block = blocks[rec.block_id];
-    if (!block) return [];
-    const patch: Patch | null = rec.preview_css
-      ? { kind: 'css', css: `${block.selector} { ${important(rec.preview_css)} }` }
-      : rec.preview_html
-        ? { kind: 'replaceElement', selector: block.selector, html: rec.preview_html }
-        : null;
-    if (!patch) return [];
+    if (rec.advice) {
+      // Nothing to preview or apply: the card says what was found, and the element is outlined if there is one.
+      return [
+        {
+          ...toSuggestion(rec, { kind: 'css', css: '' }, block),
+          ...(block ? {} : { location: 'Whole page' }),
+          title: rec.title ?? 'Advice',
+          category: CATEGORIES.find((category) => category === rec.category) ?? 'reading',
+          whatWouldChange: 'Nothing changes on the page. This is advice for its author.',
+          patches: [],
+          adviceOnly: true,
+        },
+      ];
+    }
+    const general = {
+      title: rec.title ?? 'Suggested change',
+      category: CATEGORIES.find((category) => category === rec.category) ?? 'reading',
+    };
+    if (rec.preview_css) {
+      const style = (selector: string): Patch => ({
+        kind: 'css',
+        css: `${selector} { ${important(rec.preview_css ?? '')} }`,
+      });
+      const whatWouldChange = `Add the style "${rec.suggestion}".`;
+      // A page-wide style (too many fonts) has no block: it goes on the body, where the backend applies it.
+      if (rec.block_id === 'page') {
+        return [
+          {
+            ...toSuggestion(rec, style('body'), undefined),
+            ...general,
+            location: 'Whole page',
+            whatWouldChange,
+          },
+        ];
+      }
+      // A layout fix shared by several blocks is one card for each lesson tab they are in, because only one
+      // tab is on screen at a time: a card for blocks in three tabs would show its change in one of them.
+      const covered = [block, ...(rec.more_changes ?? []).map((change) => blocks[change.block_id])].filter(
+        (b): b is PageBlock => b !== undefined,
+      );
+      const byTab = new Map<string | null, PageBlock[]>();
+      covered.forEach((b) => byTab.set(b.tabId, [...(byTab.get(b.tabId) ?? []), b]));
+      return Array.from(byTab.values(), (group, index) => {
+        const selector = group.map((b) => b.selector).join(', ');
+        return {
+          ...toSuggestion(rec, style(selector), group[0]),
+          ...general,
+          ...(group.length > 1 && { location: `${group.length} text blocks`, excerpt: undefined }),
+          // "@2", "@3": the same recommendation in another tab (see `placed` in analysisReviewRepository.ts).
+          id: index === 0 ? rec.id : `${rec.id}${PART}${index + 1}`,
+          targetSelector: selector,
+          whatWouldChange,
+        };
+      });
+    }
+    if (!block || !rec.preview_html) return [];
+    const patch: Patch = { kind: 'replaceElement', selector: block.selector, html: rec.preview_html };
     return [
       {
         ...toSuggestion(rec, patch, block),
-        title: rec.title ?? 'Suggested change',
-        category: CATEGORIES.find((category) => category === rec.category) ?? 'reading',
-        whatWouldChange:
-          patch.kind === 'css'
-            ? `Add the style "${rec.suggestion}".`
-            : 'Change this part of the page as shown below.',
+        ...general,
+        whatWouldChange: 'Change this part of the page as shown below.',
       },
     ];
   });
 }
+
+/** Separates a recommendation's id from the number of the lesson tab its card is for, as in "r3@2". */
+export const PART = '@';
 
 /** True when the recommendation needs the backend's CSS instead of an element on the page. */
 export const isPageWide = (rec: Recommendation): boolean => PAGE_WIDE_TYPES.includes(rec.type);

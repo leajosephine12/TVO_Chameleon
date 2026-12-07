@@ -1,4 +1,6 @@
-"""Call 3, model version. Optional: plain code (adapted_ui.py) is the recommended implementation.
+"""TVO_Chameleon/dyslexia_engine/app/model/adapted_ui_model.py
+
+Call 3, model version. Optional: plain code (adapted_ui.py) is the recommended implementation.
 
 The model is given the accepted recommendations and the block texts and must return the spec, using only
 replace_text and set_style (the recommendations carry no input for the structural actions).
@@ -12,12 +14,12 @@ from pydantic import BaseModel, Field
 
 from .adapted_ui_spec import AdaptedUIResult, AdaptedUISpec, ReplaceText, SetStyle, parse_css
 from .adapted_ui import select_usable
-from ..client import call_model
-from ..config import ModelConfig
-from ..guards import MAX_CHANGES, numbers_in
-from ..prompts import ADAPT_RULES, build_messages
-from ..runner import run_task
-from ..schemas import Recommendation
+from .client import call_model
+from .config import ModelConfig
+from .guards import MAX_CHANGES, numbers_in
+from .prompts import ADAPT_RULES, build_messages
+from .runner import run_task
+from .schemas import Recommendation
 
 TASK = "adapted_ui"
 

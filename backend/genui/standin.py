@@ -87,8 +87,14 @@ def _proposal(finding: dict, data: dict) -> dict | None:
     if m == "L2":
         css = "line-height: 1.6" + ("; text-align: left" if measured.get("text_align") == "justify" else "")
         return make({"action": "set_style", "value": css}, "Line spacing opened up.")
+    if m == "L4":
+        return make({"action": "set_style", "value": "min-width: 24px; min-height: 24px; padding: 4px"}, "Clickable area made larger.")
     if m == "L1":
         return make({"action": "set_style", "value": "max-width: 70ch"}, "Line length limited.")
+    if m == "S5" and "sentences" in measured and block.get("text"):
+        return make({"action": "split_list_item", "items": _SENTENCE_END.split(block["text"])}, "One sentence per list item.")
+    if m == "L11" and re.fullmatch(r"[a-z ]+", _slug_words(block.get("file_name", ""))):  # a readable name, not a hash
+        return make({"action": "add_image_label", "label": _slug_words(block["file_name"]).capitalize()[:40]}, "Icon gets a text label.")
     if m in {"S5", "N8"} and block.get("items"):
         size = 6 if m == "N8" else 7
         items = block["items"]
