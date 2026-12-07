@@ -130,19 +130,22 @@ def test_general_accessibility_has_its_own_endpoints_and_rules_only_keeps_the_mo
     html = "<html><body><p>" + " ".join(["The plant grows in the sun, and it needs water every day"] * 3) + ".</p></body></html>"
     general = client.post("/analyze_general", json={"html": html}).json()
     recs = general["recommendations"]
-    assert recs and all(r["change"] and (r["preview_html"] or r["preview_css"]) and r["title"] for r in recs)
+    fixes = [r for r in recs if not r["advice"]]
+    assert fixes and all(r["change"] and (r["preview_html"] or r["preview_css"]) and r["title"] for r in fixes)
+    # Advice cards (a page with no menu or Home link) say what was found and carry nothing to apply.
+    assert all(r["change"] is None and r["title"] for r in recs if r["advice"])
 
     for r in recs:
         r["status"] = "accepted"
     out = client.post("/adapted_general", json={"html": html, "recommendations": recs}).json()
-    assert out["applied"] == [r["id"] for r in recs] and out["adapted_html"] != html
+    assert out["applied"] == [r["id"] for r in fixes] and out["skipped"] == [] and out["adapted_html"] != html
 
     rules = client.post("/analyze", json={"html": HTML, "rules_only": True}).json()["recommendations"]
     assert rules and all(r["evidence"].startswith("L1.") for r in rules)
 
 
 def test_layout_fixes_are_computed_in_code_and_ship_even_when_the_model_step_fails(monkeypatch):
-    """Text size, line spacing and line length need no model: one card per block, applied as one style change."""
+    """Text size, line spacing and line length need no model: one card per problem, applied as one style change."""
     import genui.service as service
     from app.model.client import ModelCallError
     from genui import analyze_general, apply_general
@@ -158,7 +161,7 @@ def test_layout_fixes_are_computed_in_code_and_ship_even_when_the_model_step_fai
                              measured("L2", {"line_height": 1.2, "text_align": "justify"}, "Line height 1.2, justified text")]}
     out = analyze_general(html, None, rendered)
     assert out["model_error"] == "model is down"
-    [rec] = out["recommendations"]
+    [rec] = [r for r in out["recommendations"] if not r.advice]
     assert rec.type == "L2+L3" and rec.preview_css == "line-height: 1.5; text-align: left; font-size: 16px"
 
     rec.status = "accepted"
@@ -167,7 +170,8 @@ def test_layout_fixes_are_computed_in_code_and_ship_even_when_the_model_step_fai
 
 
 def test_every_layout_finding_reaches_its_block_and_fixes_over_the_budget_are_reported(monkeypatch):
-    """More layout findings than the prompt cap (20) and more blocks than the page budget (12)."""
+    """More layout findings than the prompt cap (20) and more blocks than the page budget (12).
+    Blocks with the same problem share one card; only different problems count against the budget."""
     import genui.service as service
     from app.model.client import ModelCallError
     from genui import analyze_general
@@ -185,10 +189,19 @@ def test_every_layout_finding_reaches_its_block_and_fixes_over_the_budget_are_re
     rendered = {"findings": [measured("L3", n, {"font_size_px": 12.0}) for n in every]
                             + [measured("L2", n, {"line_height": 1.2, "text_align": "left"}) for n in every]}
     out = analyze_general(html, None, rendered)
+    [card] = [r for r in out["recommendations"] if not r.advice]
+    assert card.type == "L2+L3" and card.preview_css == "line-height: 1.5; font-size: 16px"  # no block has half of its fix
+    assert [card.block_id, *[c["block_id"] for c in card.more_changes]] == [f"p-{n}" for n in every]
+    assert not [r for r in out["guardrails"]["rejected"] if "over the page budget" in r["reasons"][0]]
+
+    # A different fix for every block (the gap depends on the line height): one card each, and the budget applies.
+    rendered = {"findings": [measured("L2", n, {"line_height": 1.5 + n / 100, "text_align": "left", "paragraph_spacing": 0.5})
+                             for n in every]}
+    out = analyze_general(html, None, rendered)
     shown = min(blocks, MAX_CHANGES)
-    assert [r.type for r in out["recommendations"]] == ["L2+L3"] * shown  # no block is left with half of its fix
+    assert [r.type for r in out["recommendations"] if not r.advice] == ["L2"] * shown
     over = [r for r in out["guardrails"]["rejected"] if "over the page budget" in r["reasons"][0]]
-    assert len(over) == (blocks - shown) * 2  # reported even though the model step failed
+    assert len(over) == blocks - shown  # reported even though the model step failed
 
 
 def test_general_analysis_still_runs_when_the_page_cannot_be_rendered():

@@ -87,9 +87,9 @@ are excluded (the PDF requires this for T1).
 | L2 | Line height / spacing / justify | computed `line-height` >=1.5, paragraph margin >=1.5x, `text-align: justify` flag |
 | L3 | Body font size | computed `font-size` >=16px (>=18.7px target for younger children) |
 | L6 | Reflow | set viewport 320px, detect horizontal scroll |
-| L7 | Visual consistency | computed-style variance across same-role elements (all h2, buttons, links) |
-| L8 | Visual density | interactive elements per viewport, text:whitespace ratio; report-only |
-| L9/L10 | Fold checks | bounding boxes vs first viewport: links above fold, content visibly continues below (measurement half) |
+| L7 | Visual consistency | **Deferred, not implemented.** computed-style variance across same-role elements (all h2, buttons, links) |
+| L8 | Visual density | **Deferred, not implemented.** interactive elements per viewport, text:whitespace ratio; report-only |
+| L9/L10 | Fold checks | **Deferred, not implemented.** bounding boxes vs first viewport: links above fold, content visibly continues below (measurement half) |
 | L12 | Fonts / colours | distinct font-families (flag >2) and colour count |
 
 ### `run_axe(url)` — axe-core, same Playwright session
@@ -104,6 +104,9 @@ browser (textstat, word lists, BeautifulSoup). `fetch_page`, `layout_metrics`,
 screenshot, computed styles, and axe injection.
 
 ## Bucket 2 — CODE+NLP (deterministic, add later)
+
+Not built this way. T5, S7 and J1 to J3 are judged by the model, and J4 and J9 are measured with word overlap;
+see "Status and next steps".
 
 | ID | Metric | Needs |
 |---|---|---|
@@ -151,6 +154,8 @@ quality), N11 (primary action identifiable — vision call), M2 judgement
 half, L5 (non-text contrast — PDF: 0% automated), L9 ("key" links is a
 judgement).
 
+T10 and N10 are left out on purpose and L9 is deferred; see "Status and next steps" for the reasons.
+
 ## Shared conventions (when implementing)
 
 - **One finding schema everywhere:**
@@ -164,81 +169,75 @@ judgement).
 
 ## Status and next steps
 
-Checked against the code on the `general_recommendations` branch, not against the plan above.
+The table records the implemented General and cross-page checks.
 Of the 57 metrics in this map:
 
 | Status | Count | Metrics |
 |---|---|---|
-| Measured by code, fix shown in the General tab | 19 | T1 T2 T3 T4 T7 T8, S1 S2 S3 S5, J5 J11 J12 J14, N8, L1 L2 L3, M1 |
-| Judged by the model, shown in the General tab | 4 | T9 S4 S6 J15 |
-| Measured, but no suggestion appears | 11 | T6, N1 N2 N3 N6 N7, L4 L6 L11 L12, M2 |
-| Measured when crawl is enabled | 7 | J6 J7 J8 J13 N4 N5 N9 |
-| Defined for the vision model, not used by the app | 3 | J10 N11 L5 |
-| Not implemented | 13 | L7 L8 L9 L10 (bucket 1, deferred); T5 S7 J1 J2 J3 J4 J9 (bucket 2); T10 N10 (bucket 4) |
+| Measured by code, fix shown in the General tab | 25 | T1 T2 T3 T4 T6 T7 T8, S1 S2 S3 S5, J4 J5 J9 J11 J12 J14, N8, L1 L2 L3 L4 L11 L12, M1 |
+| Judged by the model, fix shown in the General tab | 9 | T5 T9, S4 S6 S7, J1 J2 J3 J15 |
+| Measured by code, shown as an advice card (nothing changes on the page) | 7 | N1 N2 N3 N6 N7, L6, M2 |
+| Judged by the model from the screenshot, shown as an advice card (only with `A11Y_VISION=1`) | 3 | J10 N11 L5 |
+| Measured by the bounded crawl | 7 | J6 J7 J8 J13 N4 N5 N9 |
+| Not implemented | 6 | L7 L8 L9 L10 (deferred); T10 N10 (left out) |
 
-Partly done: L2 does not measure paragraph spacing, L12 does not count colours, S5 finds a list item
-with several sentences but has no fix, N8 finds menu depth but has no fix, and J12 and J14 only have
-their stoplist half.
+**Fix or advice.** A metric gets a fix when one of the typed page changes can repair it, and an advice card when
+nothing on this page can: the fix would need navigation that does not exist (N1 N2 N3 N6 N7), a new layout (L6),
+fewer slides (M2), or a redrawn icon or a different visual design (J10 N11 L5). An advice card says what was found
+and what the page's author can do; the reviewer notes or dismisses it. The five navigation ones are skipped for a
+captured lesson frame: the lesson is captured without the site's menu, breadcrumb and search, so they would describe
+the capture and not the site. Advice is built in `backend/genui/advice.py`
+and `vision.py`; fixes follow `backend/genui/policy.py`.
 
-L4 and L12 are measured and have a policy, but no card reaches the reviewer: an L4 finding names an axe
-selector instead of a block id, and an L12 change targets `page`, which the `quotes_exact` guardrail
-rejects and the client has no block for.
+**Bucket 2 without language tools.** T5, S7 and J1 to J3 are judged by the model in the same call as the other
+judgements, so no parser or embedding model was added. J4 and J9 are measured by code with word overlap in place
+of the PDF's sentence embeddings.
 
-L1, L2 and L3 are fixed by code (`backend/genui/computed.py`). The other fixes are written by the
-model. The `MODEL_MOCK=1` stand-in covers fixed test cases.
+### What is only partly done
 
-### Plan, in order of cost against what a reviewer gets
+| Metric | What is missing |
+|---|---|
+| T6 | The detector is a rough pattern (a form of "be" plus a past participle). The model is told to skip a sentence that never says who does the action. |
+| J4 | The fix rewrites the main heading, never the `<title>`. Word overlap misses synonyms. |
+| J9 | Word overlap with the 0.8 limit rarely fires. Calibrate it on real menus. |
+| J12 J14 | Only the stoplist half: the model is not asked to judge alt text or button labels that pass the stoplist. |
+| S5 | A list item that contains a link or bold text is not split, to keep its markup. |
+| N8 | A menu with too many links is fixed; a menu nested too deep is advice. |
+| L2 | The PDF's paragraph spacing (1.5 times the line height) flags most pages. `min_paragraph_spacing` may need calibrating. |
+| L4 | The model picks `min-width`, `min-height` or `padding`; only `padding` works on a link inside text. |
+| L11 | The model cannot see the icon. It works from the file name, alt text and class names, and is told to skip when unsure. |
+| L12 | The fix sets one font on `body`, which blocks with their own font ignore. The colour count is reported, with no limit. |
+| J10 N11 L5 | Off by default. No card points at an element, and a decision may not survive a new analysis, because the model words its observation differently each time. |
 
-1. **Turn on a real model (no code).** Simpler wording (T1 T2 T7), abbreviations (T8) and the four
-   judgement metrics (T9 S4 S6 J15) appear. Not yet run against a real model, so do this first.
-2. **Show the nine measured findings as advice cards (small, client only).** T6, N1 N2 N3 N6 N7,
-   L6, L11 and M2 are already in the `/analyze_general` response under `findings`. A read-only card
-   with no Approve button surfaces them without inventing page changes. Open question: should the
-   General tab show things a reviewer cannot approve?
-3. **Vision judgements J10, N11, L5 (medium).** The registry (`VISION_JUDGEMENT`), the prompt and
-   the screenshot exist in the older `/analyze` path. The work is sending the screenshot from the
-   general flow. They have no automatic fix, so they are advice cards too.
-4. **Finish the partly-done ones (small each).** Paragraph spacing for L2 and the colour count for
-   L12 are a few lines of measuring in `rendered.py`. Leave L7 to L10 until a reviewer asks.
-5. **Bucket 2: T5, S7, J1 to J4, J9 (large).** Before adding spaCy and an embedding model, try them
-   as model judgement checks. If that is good enough, the dependencies are never needed.
-6. **Bucket 3: J6 to J8, J13, N4, N5, N9.** The bounded crawler is implemented. Full-unit coverage would
-   require explicit unit boundaries and a larger sampling strategy. See issue #17.
+L1, L2 and L3 are fixed by code (`backend/genui/computed.py`). Every other fix is written by the model, so it needs
+a real model: the `MODEL_MOCK=1` stand-in covers only simple cases.
 
-Left out on purpose: T10 (T1 and T2 already cover it per paragraph) and N10 (a captured page has no
-working search).
+### Next steps, in order
 
-Before steps 2, 3 and 5: they all add to `backend/genui`, and the `14-implement-level2` branch moves
-files it imports (`adapted_renderer.py`, `adapted_ui_spec.py`). Settle that first.
+1. **Run it against a real model.** Everything on this branch was tested with the stand-in and with fixed fake
+   replies. The nine judgement metrics, T6, J4, L4, L11 and L12 have never been seen with real model output.
+   Check the suggestions on a few captured lessons and tune the wording in `accessibility_metrics/judgement.py`
+   and the `guidance` lines in `policy.py`.
+2. **Try the screenshot judgements.** Set `A11Y_VISION=1` with a model that takes images. A full-page screenshot
+   of a long lesson may be larger than the model accepts; crop or tile it in `vision.py` if so. The client does
+   not show `vision_error` yet.
+3. **Calibrate the limits reviewers complain about.** Likely first: L2 paragraph spacing, the J4 and J9
+   similarity limits, and the cap of three advice cards per metric (`MAX_PER_METRIC` in `advice.py`).
+4. **Calibrate the bounded crawl.** Check J6 destination-label similarity and J13 glossary coverage on TVO
+   lessons. N9 reports sampled paths without a pass/fail limit. Full-unit coverage would need explicit unit boundaries.
+5. **Move the shared code out of `dyslexia_engine`.** The typed changes, the renderer, the model client and the
+   guards are used by the general flow but live in `dyslexia_engine/app/model`. Do this after the open PRs are
+   merged, as one change that only moves code. Fix the test files there that no longer import first.
+6. **L7 to L10.** Still deferred until a reviewer asks.
 
-### Future: model judgements that change structure, not only wording
+Left out on purpose: T10 (T1 and T2 already cover it per paragraph) and N10 (a captured page has no working search).
 
-On the captured TVO lessons, almost every suggestion is a text rewrite, because the lessons have none
-of the structural problems code measures (long paragraphs, missing headings, vague links). The
-judgements below would add structural suggestions. They are ordered by value for TVO lessons.
+### Future: changes that need more than today's typed changes
 
-**Reusing page changes genui already has (small).** Each should need two entries: the instruction in
-`accessibility_metrics/judgement.py` and a row in `backend/genui/policy.py`. Not yet tried, so "small"
-is an estimate.
-
-| New judgement | What the reviewer would see | Existing change it uses | Metric |
-|---|---|---|---|
-| A paragraph changes topic partway through | A new subheading where the topic shifts | `add_heading_before` | Extends S2, which today only counts headings per 200 words |
-| A task paragraph tells the learner to do several things | The paragraph becomes numbered steps | `split_into_steps` | S6 exists but only looks at existing steps; this widens it to prose |
-| A heading is vague or does not match its section ("Introduction", "More") | A specific heading | `replace_text` | J2 and J3 (bucket 2); the model can judge them instead of language tools |
-| A heading buries its key word | The key word moved to the front | `replace_text` | S7 (bucket 2) |
-
-The first two go beyond "this text is too long". TVO lessons are mostly activity instructions
-("Brainstorm your ideas and record your thinking using a method of your choice"), so turning those into
-steps and breaking sections by topic changes how the page is organised, not just its wording.
-
-**Needing a new kind of page change (larger).**
-
-- **Visible definition for a term.** `explain_term` only adds a hover tooltip, which touch-screen and
-  keyboard users may never see. A definition in brackets or a small glossary would help more.
-- **One question per list item.** Fixes the "two questions in one bullet" case found in Learning
-  Activity 4 (S5 finds it today, with no fix).
-- **Label next to an icon.** The most frequent unfixed finding on the captured lessons (L11, four or
-  five per lesson). `add_button_label` only works on buttons and links.
-- **Alt text judged from the image itself.** Several lesson images have empty alt text. The model
-  would need to see the image, which genui does not send today.
+- **A subheading where a paragraph changes topic.** `add_heading_before` exists, but it belongs to S2, which is
+  measured. A model judgement for it needs its own metric id, and the PDF has none.
+- **Visible definition for a term.** `explain_term` only adds a hover tooltip, which touch-screen and keyboard
+  users may never see. A definition in brackets or a small glossary would help more.
+- **Alt text judged from the image itself.** Several lesson images have empty alt text. The model would need to
+  see each image; today only the whole-page screenshot is sent, and only for J10 N11 L5.
+- **A fix for the page title.** J4 can only change the heading.

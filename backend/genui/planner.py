@@ -43,7 +43,7 @@ MAX_PROPOSALS_CHECKED = UNLIMITED if NO_LIMITS else 30
 # (the model never retypes it), so a change can never be applied to text that has since changed.
 NEEDS_EXPECTED = {
     "text_to_list", "split_into_steps", "split_paragraph", "set_link_text", "set_button_label", "set_alt_text",
-    "add_section_heading", "add_heading_before", "explain_term",
+    "add_section_heading", "add_heading_before", "explain_term", "split_list_item",
 }
 
 
@@ -173,7 +173,7 @@ def plan_changes(
     ctx = build_context(html, findings, judgement=judgement, crawl_snapshot=crawl_snapshot)
     ctx.baseline = findings if baseline_findings is None else baseline_findings
     result = PlanResult()
-    if not ctx.findings and not ctx.judgement_blocks:
+    if not ctx.findings and not ctx.judgement_blocks and not ctx.heading_blocks:
         return result  # nothing to fix and nothing to judge: no reason to call a model
     caller = caller or (standin_caller if config.mock else call_model)
 

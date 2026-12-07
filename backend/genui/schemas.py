@@ -1,14 +1,15 @@
 """What the model returns, and the recommendation the review UI shows.
 
 The model proposes a typed page change (the GenUI spec in dyslexia_engine/app/model/adapted_ui_spec.py) for a metric.
-Only replace_text is shaped differently here: the model rewrites just the flagged words, and the code builds the
-block's full new text from that (so the model never has to retype the whole block).
+For replace_text the model rewrites only the flagged words. For reorder_navigation it proposes the new order,
+and the code records the original links from the page.
 """
 from typing import Annotated, Literal, Union, get_args
 
-from app.model.level3_future.adapted_ui_spec import (
+from app.model.adapted_ui_spec import (
     AddButtonLabel, AddHeadingBefore, AddSectionHeading, ExplainTerm, GroupMenuItems, PlainText, SetAltText,
-    ReorderNavigation, SetButtonLabel, SetLinkText, SetStyle, SplitIntoSteps, SplitList, SplitParagraph,
+    AddImageLabel, NavigationOrder, SetButtonLabel, SetLinkText, SetStyle, SplitIntoSteps, SplitList,
+    SplitListItem, SplitParagraph,
     StopAutoplay, TextToList,
 )
 from app.schemas import Recommendation
@@ -28,8 +29,8 @@ class RewriteText(BaseModel):
 ModelChange = Annotated[
     Union[
         RewriteText, SetStyle, TextToList, SplitIntoSteps, AddButtonLabel, GroupMenuItems, SetLinkText,
-        SetButtonLabel, SetAltText, AddSectionHeading, SplitParagraph, ExplainTerm, AddHeadingBefore, StopAutoplay,
-        SplitList, ReorderNavigation,
+        SetButtonLabel, SetAltText, AddSectionHeading, SplitParagraph, ExplainTerm, AddHeadingBefore,
+        StopAutoplay, SplitList, SplitListItem, AddImageLabel, NavigationOrder,
     ],
     Field(discriminator="action"),
 ]
@@ -60,6 +61,8 @@ class A11yRecommendation(Recommendation):
     change: dict | None = Field(default=None, description="The typed page change (a GenUI spec change)")
     preview_html: str | None = Field(default=None, description="What replaces the block on the page, built by the renderer")
     preview_css: str | None = Field(default=None, description="CSS declarations for a set_style change")
+    more_changes: list[dict] = Field(default_factory=list, description="The same change on other blocks, for a card that covers several (layout fixes)")
+    advice: bool = Field(default=False, description="Read-only: something measured that no typed change can fix (advice.py)")
     evidence_type: Literal["page", "crawl"] = "page"
     evidence_websites: list[str] = Field(default_factory=list)
     evidence_pages: list[str] = Field(default_factory=list)

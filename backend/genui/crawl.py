@@ -18,8 +18,8 @@ from bs4 import BeautifulSoup, Tag
 
 from accessibility_metrics.thresholds import THRESHOLDS, finding
 from app.levels.level1_representation import _index_blocks
-from app.model.level3_future.adapted_renderer import block_text, navigation_items
-from app.model.level3_future.adapted_ui_spec import MAX_ITEMS
+from app.model.adapted_renderer import block_text, navigation_items
+from app.model.adapted_ui_spec import MAX_ITEMS
 
 MAX_CRAWL_PAGES = 6
 CRAWL_TIMEOUT_SECONDS = 5

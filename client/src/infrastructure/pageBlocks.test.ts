@@ -96,3 +96,17 @@ describe('indexBlocks tabs', () => {
     expect(blocks['p-3'].tabId).toBeNull();
   });
 });
+
+describe('readLessonTabs without an order', () => {
+  it('keeps tabs that have no data-tab-order in page order, after those that have one', () => {
+    const html = `<body>
+      <a data-tab-trigger="c">C</a>
+      <a data-tab-trigger="a">A</a>
+      <a data-tab-trigger="first" data-tab-order="0">First</a>
+      <a data-tab-trigger="b">B</a>
+      <section id="a" data-tab-panel></section><section id="b" data-tab-panel></section>
+      <section id="c" data-tab-panel></section><section id="first" data-tab-panel></section>
+    </body>`;
+    expect(readLessonTabs(html).map((tab) => tab.id)).toEqual(['first', 'c', 'a', 'b']);
+  });
+});

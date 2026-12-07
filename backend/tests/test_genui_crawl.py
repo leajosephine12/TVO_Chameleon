@@ -247,7 +247,13 @@ def test_model_navigation_reorder_applies_on_the_seed_with_crawl_evidence(monkey
 
     result = analyze_general(seed, SEED_URL, crawl=True, judgement=False)
     rec = next(rec for rec in result["recommendations"] if rec.type == "N4")
-    assert rec.change == {"action": "reorder_navigation", "block_id": "nav-1", "item_ids": ["li-2", "li-1"]}
+    assert rec.change == {
+        "action": "reorder_navigation", "block_id": "nav-1", "item_ids": ["li-2", "li-1"],
+        "expected_items": [
+            ["First", "https://school.example/first"],
+            ["Second", "https://school.example/second"],
+        ],
+    }
     assert rec.evidence_type == "crawl"
     assert rec.evidence_websites == ["https://school.example"]
     assert SEED_URL in rec.evidence_pages
@@ -258,6 +264,17 @@ def test_model_navigation_reorder_applies_on_the_seed_with_crawl_evidence(monkey
     assert [(item["data-cid"], item.a["href"]) for item in nav.find_all("li")] == [("second", "#"), ("first", "#")]
     assert not any(f["metric_id"] == "N4" for f in measure_crawl(snapshot, seed_html=applied["adapted_html"]))
 
+    accepted = rec.model_copy(update={"status": "accepted"})
+    changed_sources = [
+        seed.replace(">First<", ">New label<"),
+        seed.replace('data-orig-href="https://school.example/first"', 'data-orig-href="/other"'),
+        applied["adapted_html"],
+    ]
+    for changed in changed_sources:
+        outcome = apply_general(changed, [accepted])
+        assert outcome["skipped"] == [rec.id]
+        assert "no longer match" in outcome["skipped_reasons"][rec.id]
+
 
 def test_general_http_uses_distinct_render_and_crawl_urls(monkeypatch):
     from fastapi.testclient import TestClient
@@ -265,6 +282,7 @@ def test_general_http_uses_distinct_render_and_crawl_urls(monkeypatch):
 
     rendered, crawled = [], []
     monkeypatch.setenv("MODEL_MOCK", "1")
+    monkeypatch.setenv("ALLOWED_HOSTS", "school.example")
     monkeypatch.setattr("accessibility_metrics.rendered.rendered_checks",
                         lambda url: rendered.append(url) or {"findings": []})
     monkeypatch.setattr("genui.service.crawl_unit", lambda url, html: crawled.append((url, html)) or _snapshot())
@@ -286,6 +304,7 @@ def test_crawl_only_http_returns_cross_page_results_without_running_layout_or_pa
     from main import app
 
     monkeypatch.setenv("MODEL_MOCK", "1")
+    monkeypatch.setenv("ALLOWED_HOSTS", "school.example")
     monkeypatch.setattr("genui.service.crawl_unit", lambda url, html: _snapshot())
 
     def unexpected(*args, **kwargs):
@@ -293,6 +312,8 @@ def test_crawl_only_http_returns_cross_page_results_without_running_layout_or_pa
 
     monkeypatch.setattr("accessibility_metrics.rendered.rendered_checks", unexpected)
     monkeypatch.setattr("genui.service.computed_recommendations", unexpected)
+    monkeypatch.setattr("genui.service.advice_recommendations", unexpected)
+    monkeypatch.setattr("genui.service.vision_advice", unexpected)
     response = TestClient(app).post("/analyze_general", json={
         "html": SEED_HTML, "crawl_url": SEED_URL, "crawl_only": True,
     })
@@ -301,6 +322,50 @@ def test_crawl_only_http_returns_cross_page_results_without_running_layout_or_pa
     assert result["crawl"]["enabled"]
     assert result["recommendations"]
     assert all(rec["evidence_type"] == "crawl" and rec["evidence_pages"] for rec in result["recommendations"])
+
+
+def test_http_crawl_only_trusts_embeds_from_saved_lesson_frames(monkeypatch, tmp_path):
+    import json
+
+    from fastapi.testclient import TestClient
+    from main import app
+
+    monkeypatch.setenv("ALLOWED_HOSTS", "tvolearn.com")
+    monkeypatch.setenv("EMBED_HOSTS", "lessons.example")
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("MODEL_MOCK", "1")
+    captured_url = "https://lessons.example/course/unit"
+    snapshot_path = "/snapshots/example-a0b1c2/frames/f0.html"
+    capture = tmp_path / "example-a0b1c2"
+    (capture / "frames").mkdir(parents=True)
+    (capture / "meta.json").write_text(json.dumps({
+        "id": capture.name, "sourceUrl": "https://tvolearn.com/unit", "lessonFrame": "frames/f0.html",
+    }), encoding="utf-8")
+    (capture / "frames" / "f0.html").write_text(
+        f'<html data-captured-from="{captured_url}"><body>Lesson</body></html>', encoding="utf-8",
+    )
+    crawled = []
+    monkeypatch.setattr("genui.service.crawl_unit", lambda url, html: crawled.append(url) or _snapshot())
+
+    client = TestClient(app)
+    body = {"html": SEED_HTML, "crawl_only": True}
+    for url, path in [
+        ("https://unrelated.example/unit", snapshot_path),
+        ("https://tvolearn.com.evil.example/unit", snapshot_path),
+        ("http://tvolearn.com/unit", None),
+        (captured_url, None),
+        (captured_url, "/snapshots/missing/frames/f0.html"),
+        ("https://lessons.example/course/other", snapshot_path),
+    ]:
+        response = client.post("/analyze_general", json={**body, "crawl_url": url, "crawl_snapshot_path": path})
+        assert response.status_code == 422
+    assert not crawled
+
+    response = client.post("/analyze_general", json={
+        **body, "crawl_url": captured_url, "crawl_snapshot_path": snapshot_path,
+    })
+    assert response.status_code == 200
+    assert crawled == [captured_url]
 
 
 def test_crawl_recommendations_use_guardrails_and_remeasure_against_crawl_snapshot(monkeypatch):
@@ -319,11 +384,12 @@ def test_crawl_recommendations_use_guardrails_and_remeasure_against_crawl_snapsh
     monkeypatch.setattr("genui.planner.standin_caller", capture_prompt)
 
     result = analyze_general(SEED_HTML, SEED_URL, crawl=True, judgement=False)
-    recommendations = result["recommendations"]
+    recommendations = [rec for rec in result["recommendations"] if rec.evidence_type == "crawl"]
 
     assert result["crawl"]["enabled"] is True
     assert result["crawl"]["websites"] == ["https://school.example"]
     assert {rec.type for rec in recommendations} == {"J7", "J8"}
+    assert any(rec.advice and rec.evidence_type == "page" for rec in result["recommendations"])
     assert all(rec.evidence_type == "crawl" for rec in recommendations)
     assert all(rec.evidence_websites == ["https://school.example"] for rec in recommendations)
     assert all(rec.evidence_pages and "https://" not in rec.evidence for rec in recommendations)

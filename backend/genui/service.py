@@ -6,20 +6,22 @@
 Same shape as the dyslexia flow: /analyze returns recommendations, the UI collects decisions, /adapted applies them.
 """
 from app.levels.level1_representation import _index_blocks #will be fixed
-from app.model.level3_future.adapted_renderer import apply_adapted_spec, block_text
-from app.model.level3_future.adapted_ui import _find
-from app.model.level3_future.adapted_ui_spec import AdaptedUISpec, Change
+from app.model.adapted_renderer import apply_adapted_spec, block_text
+from app.model.adapted_ui import _find
+from app.model.adapted_ui_spec import AdaptedUISpec, Change
 from app.model.client import ModelCallError
 from app.model.config import ModelConfigError
 from app.model.runner import ModelOutputError
 from bs4 import BeautifulSoup
 from pydantic import TypeAdapter, ValidationError
 
+from .advice import advice_recommendations, is_lesson_frame
 from .computed import COMPUTED_METRICS, computed_recommendations
 from .crawl import crawl_unit, measure_crawl
 from .measure import measure
 from .planner import PlanResult, plan_changes
 from .schemas import A11yRecommendation
+from .vision import enabled as vision_enabled, vision_advice
 
 MODEL_ERRORS = (ModelConfigError, ModelCallError, ModelOutputError)
 APPROVED = ("accepted", "edited")
@@ -27,6 +29,7 @@ _CHANGE = TypeAdapter(Change)
 # The one field a reviewer's edit of `suggestion` replaces, per typed change.
 _EDIT_FIELD = {
     "set_style": "value", "set_link_text": "text", "set_button_label": "label", "add_button_label": "label",
+    "add_image_label": "label",
     "set_alt_text": "alt", "add_section_heading": "heading", "add_heading_before": "heading",
 }
 
@@ -49,6 +52,7 @@ def analyze_general(
     crawl: bool = False,
     crawl_url: str | None = None,
     crawl_only: bool = False,
+    vision_caller=None,
     **plan_options,
 ) -> dict:
     findings = measure(html, url, uncapped=True)
@@ -81,13 +85,31 @@ def analyze_general(
         plan = plan_changes(
             html, for_model, crawl_snapshot=crawl_snapshot, baseline_findings=findings, **options,
         )
-        recommendations, report = recommendations + plan.recommendations, plan.report()
+        recommendations, report = plan.recommendations + recommendations, plan.report()
         report["rejected"] = computed_rejected + report["rejected"]
     except MODEL_ERRORS as e:
         model_error = str(e)  # the measured findings still ship; the UI can say the model step failed
         report = PlanResult(recommendations=recommendations, rejected=computed_rejected).report()
-    return {"level": "general", "recommendations": recommendations, "model_error": model_error,
-            "findings": _capped(crawl_findings if crawl_only else findings), "guardrails": report, "crawl": crawl_report}
+    vision_error = None
+    if not crawl_only:
+        recommendations += advice_recommendations(html, findings, lesson_frame=is_lesson_frame(url))
+        if rendered and rendered.get("screenshot") and (vision_enabled() or vision_caller):
+            try:
+                recommendations += vision_advice(
+                    rendered["screenshot"], config=plan_options.get("config"),
+                    transport=plan_options.get("transport"), caller=vision_caller,
+                )
+            except MODEL_ERRORS as e:
+                vision_error = str(e)
+    return {
+        "level": "general",
+        "recommendations": recommendations,
+        "model_error": model_error,
+        "vision_error": vision_error,
+        "findings": _capped(crawl_findings if crawl_only else findings),
+        "guardrails": report,
+        "crawl": crawl_report,
+    }
 
 
 def _edited_change(rec: A11yRecommendation, html: str) -> tuple[dict | None, str | None]:
@@ -123,16 +145,18 @@ def apply_general(html: str, recs: list[A11yRecommendation]) -> dict:
             reasons[rec.id] = why_not
             continue
         try:
-            change = _CHANGE.validate_python(stored)
-            AdaptedUISpec(changes=[*changes, change])  # the one-change-per-block rules
+            # A card that covers several blocks carries the same change for each; an edit applies to all of them.
+            mine = [_CHANGE.validate_python({**more, **({"value": stored["value"]} if "value" in stored else {})})
+                    for more in [stored, *rec.more_changes]]
+            AdaptedUISpec(changes=[*changes, *mine])  # the one-change-per-block rules
         except ValidationError as e:
             first = e.errors()[0]
             reasons[rec.id] = f"it does not fit the page change it becomes ({first['msg']})."
             continue
-        changes.append(change)
-        owners.append(rec.id)
+        changes += mine
+        owners += [rec.id] * len(mine)
     result = apply_adapted_spec(html, AdaptedUISpec(changes=changes))
     for i, reason in result.skipped.items():
         reasons[owners[i]] = reason
-    applied = [owner for i, owner in enumerate(owners) if i not in result.skipped]
+    applied = [owner for owner in dict.fromkeys(owners) if owner not in reasons]
     return {"adapted_html": result.html, "applied": applied, "skipped": list(reasons), "skipped_reasons": reasons}

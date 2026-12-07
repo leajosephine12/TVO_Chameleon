@@ -12,7 +12,7 @@ export const sampleVersions: ReviewVersion[] = [
     id: 'general',
     name: 'General accessibility version',
     shortName: 'general',
-    note: 'Ranked for the general version. Approved items go live for every visitor.',
+    note: 'Approved changes appear in the general Visitor View in this browser.',
     suggestions: [
       {
         id: 'general-sidebar-links',
@@ -126,7 +126,7 @@ export const sampleVersions: ReviewVersion[] = [
     id: 'dyslexia',
     name: 'Dyslexia version',
     shortName: 'dyslexia',
-    note: "Ranked for the dyslexia version. Approved items go live for visitors who choose it, on top of the general version's approved changes.",
+    note: 'The dyslexia Visitor View in this browser includes approved changes from both versions.',
     builtOnVersionId: 'general',
     suggestions: dyslexiaSuggestions,
   },

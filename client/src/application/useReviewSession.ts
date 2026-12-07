@@ -24,6 +24,20 @@ export function useReviewSession(repository: ReviewRepository, page: ReviewedPag
       } catch {
         if (request !== activeLoad.current) return;
         setError('The review could not be loaded.');
+        // Keep the panel's version layout without showing stale suggestions for the failed page.
+        setSession(
+          (previous) =>
+            previous && {
+              ...previous,
+              targetFrame: null,
+              lessonTabs: [],
+              versions: previous.versions.map((version) => ({
+                ...version,
+                suggestions: [],
+                crawl: undefined,
+              })),
+            },
+        );
       }
       setLoadedPageUrl(page.url);
     },

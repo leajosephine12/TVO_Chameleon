@@ -4,7 +4,7 @@ import json
 import pytest
 from pydantic import ValidationError
 
-from app.model.level3_future.adapted_ui_spec import (
+from app.model.adapted_ui_spec import (
     AddButtonLabel, AddSectionHeading, AdaptedUISpec, GroupMenuItems, ReplaceText,
     SetAltText, SetButtonLabel, SetLinkText, SetStyle, SplitIntoSteps, TextToList,
 )
@@ -78,7 +78,8 @@ def test_json_schema_is_a_discriminated_union_on_action():
     assert set(items["discriminator"]["mapping"]) == {
         "replace_text", "set_style", "text_to_list", "split_into_steps", "add_button_label", "group_menu_items",
         "set_link_text", "set_button_label", "set_alt_text", "add_section_heading",
-        "split_paragraph", "explain_term", "add_heading_before", "stop_autoplay", "split_list", "reorder_navigation",
+        "split_paragraph", "explain_term", "add_heading_before", "stop_autoplay", "split_list",
+        "split_list_item", "add_image_label", "reorder_navigation",
     }
 
 
@@ -215,7 +216,7 @@ def test_one_bad_change_rejects_the_whole_spec():
 
 # ---- a lone '<' in prose is text, a real tag is not ----
 
-from app.model.level3_future.adapted_ui_spec import ReplaceText, TextToList  # noqa: E402
+from app.model.adapted_ui_spec import ReplaceText, TextToList  # noqa: E402
 
 
 @pytest.mark.parametrize("text", ["Keep it if 5 <x litres.", "Is x < y and y > z?", "Use <3 as a heart.", "a<b", "Cost: 5 < 10"])

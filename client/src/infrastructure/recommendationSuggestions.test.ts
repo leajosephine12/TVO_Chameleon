@@ -80,6 +80,21 @@ describe('inline style recommendations', () => {
     expect(suggestion.patches).toEqual([{ kind: 'setStyle', selector: '[data-cid="a"]', style: '' }]);
   });
 
+  it('show only the declarations that change, not the whole style attribute', () => {
+    const style = 'color: red; text-decoration: underline; width: 100%; z-index: -1;';
+    const [suggestion] = suggestionsFor(`<p data-cid="a" style="${style}">Text</p>`, [
+      recommendation({
+        type: 'inline_style',
+        original: style,
+        suggestion: 'color: red; width: 100%; z-index: -1',
+      }),
+    ]);
+
+    expect(suggestion.before).toBe('text-decoration: underline');
+    expect(suggestion.after).toBe('(removed)');
+    expect(suggestion.whatWouldChange).toBe(`Remove "text-decoration: underline" from the element's style.`);
+  });
+
   it('are left out when the block has a different style or none', () => {
     const rec = recommendation({ type: 'inline_style', original: 'text-decoration: underline;' });
 
@@ -198,6 +213,51 @@ describe('general accessibility recommendations', () => {
   });
 
   it('are left out when the block is not on the captured page or nothing can be previewed', () => {
+    const [pageWide] = suggestionsFromGeneralRecommendations(
+      [recommendation({ type: 'L12', block_id: 'page', preview_css: 'font-family: Verdana, sans-serif' })],
+      blocks,
+    );
+    expect(pageWide.patches).toEqual([
+      { kind: 'css', css: 'body { font-family: Verdana, sans-serif !important; }' },
+    ]);
+    expect(pageWide.location).toBe('Whole page');
+
+    const inTab = (cid: string, tabId: string | null) => ({
+      ...blocks['p-1'],
+      selector: `[data-cid="${cid}"]`,
+      tabId,
+    });
+    const shared = suggestionsFromGeneralRecommendations(
+      [
+        recommendation({
+          id: 'r4',
+          type: 'L2',
+          preview_css: 'line-height: 1.5',
+          more_changes: [{ block_id: 'p-8' }, { block_id: 'p-9' }, { block_id: 'p-404' }],
+        }),
+      ],
+      { 'p-1': inTab('a', 'minds-on'), 'p-8': inTab('y', 'action'), 'p-9': inTab('z', 'minds-on') },
+    );
+    // One card per lesson tab, each styling and outlining only the blocks in that tab.
+    expect(shared.map((s) => [s.id, s.tabId, s.location, s.targetSelector])).toEqual([
+      ['r4', 'minds-on', '2 text blocks', '[data-cid="a"], [data-cid="z"]'],
+      ['r4@2', 'action', 'Paragraph', '[data-cid="y"]'],
+    ]);
+    expect(shared[0].patches).toEqual([
+      { kind: 'css', css: '[data-cid="a"], [data-cid="z"] { line-height: 1.5 !important; }' },
+    ]);
+
+    const [advice] = suggestionsFromGeneralRecommendations(
+      [recommendation({ type: 'N6', block_id: 'page', title: 'More than one main menu', advice: true })],
+      blocks,
+    );
+    expect(advice).toMatchObject({
+      adviceOnly: true,
+      patches: [],
+      location: 'Whole page',
+      targetSelector: null,
+    });
+
     const suggestions = suggestionsFromGeneralRecommendations(
       [recommendation({ block_id: 'p-2', preview_html: '<p>x</p>' }), recommendation({ block_id: 'p-1' })],
       blocks,
@@ -246,5 +306,19 @@ describe('stableRecommendationIds', () => {
     const ids = stableRecommendationIds([rewrite, { ...rewrite, id: 'r9' }]);
 
     expect(ids.get('r9')).toBe(`${ids.get('r2')}~2`);
+  });
+});
+
+describe('priority', () => {
+  it('reads a severity in any case, and treats one outside the contract as medium', () => {
+    const html = '<em data-cid="a">this</em>';
+    const italic = { block_id: 'em-1', type: 'italic_text', suggestion: '<strong>this</strong>' };
+    const priorityFor = (severity: string) =>
+      suggestionsFor(html, [
+        recommendation({ ...italic, severity: severity as Recommendation['severity'] }),
+      ])[0].priority;
+
+    expect(priorityFor('High')).toBe('high');
+    expect(priorityFor('critical')).toBe('medium');
   });
 });

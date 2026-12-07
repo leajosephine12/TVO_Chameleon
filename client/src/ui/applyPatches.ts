@@ -1,4 +1,5 @@
 import type { Patch } from '../domain/review';
+import type { NavigationLink } from '../domain/analysis';
 
 /** Set on everything the review adds to the page, so all of it can be taken out again. */
 export const MARKER = 'data-chameleon';
@@ -60,6 +61,20 @@ function setStyleAttribute(target: Element, style: string): void {
   });
 }
 
+function matchesNavigation(target: Element, expected: NavigationLink[]): boolean {
+  const links = Array.from(target.querySelectorAll('a'));
+  return (
+    target.localName === 'nav' &&
+    links.length === expected.length &&
+    links.every((link, i) => {
+      const href = link.getAttribute('href');
+      const destination = href === '#' ? link.getAttribute('data-orig-href') || '#' : href;
+      const label = (link.textContent ?? '').replace(/\s+/g, ' ').trim();
+      return label === expected[i][0] && destination === expected[i][1];
+    })
+  );
+}
+
 /**
  * Puts a document in the state these patches describe, first removing anything added last time.
  * `highlightSelector` may match several elements, and all of them are outlined, including any that an
@@ -95,6 +110,10 @@ export function applyPatches(doc: Document, patches: Patch[], highlightSelector:
       return;
     }
     if (patch.kind === 'replaceElement') {
+      if (patch.expectedNavigation && !matchesNavigation(target, patch.expectedNavigation)) {
+        console.warn(`Patch skipped: navigation no longer matches the reviewed page "${patch.selector}"`);
+        return;
+      }
       const replacements = replaceElement(target, patch.html);
       if (highlighted.has(target)) replacements.forEach((el) => highlighted.add(el));
       return;

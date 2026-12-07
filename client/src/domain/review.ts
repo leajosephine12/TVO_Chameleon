@@ -1,4 +1,4 @@
-import type { CrawlReport } from './analysis';
+import type { CrawlReport, NavigationLink } from './analysis';
 
 /** Review rules. No React, DOM or storage here, so this layer can be reused and tested on its own. */
 
@@ -13,7 +13,7 @@ export type Patch =
   | { kind: 'insert'; selector: string; position: 'before' | 'after' | 'prepend' | 'append'; html: string }
   | { kind: 'replaceText'; selector: string; find: string; text: string }
   /** Swaps the element for the given HTML. Empty HTML removes the element and keeps what was inside it, if any. */
-  | { kind: 'replaceElement'; selector: string; html: string }
+  | { kind: 'replaceElement'; selector: string; html: string; expectedNavigation?: NavigationLink[] }
   /** Sets the element's inline style. An empty style removes it. */
   | { kind: 'setStyle'; selector: string; style: string };
 
@@ -40,6 +40,8 @@ export interface Suggestion {
   /** The lesson tab the suggestion is in. Null or missing when it applies to the whole page or the page has no tabs. */
   tabId?: string | null;
   patches: Patch[];
+  /** True when nothing changes on the page: `before` is what was found and `after` what its author should do. */
+  adviceOnly?: boolean;
 }
 
 /** A tab of a lesson, such as "Minds On". Only one tab's content is visible at a time. */
@@ -139,6 +141,14 @@ export function groupSuggestions(lessonTabs: LessonTab[], suggestions: Suggestio
   return wholePageCount > 0
     ? [{ id: WHOLE_PAGE_GROUP_ID, label: 'Whole page', count: wholePageCount }, ...groups]
     : groups;
+}
+
+/**
+ * The group a page opens on before the reviewer picks one: the first that has suggestions, so the panel does
+ * not open on an empty tab (often Minds On) while the suggestions are under another. Empty when there are no groups.
+ */
+export function defaultGroupId(groups: SuggestionGroup[]): string {
+  return (groups.find((group) => group.count > 0) ?? groups[0])?.id ?? '';
 }
 
 /** The group a suggestion belongs to. */

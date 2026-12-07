@@ -1,5 +1,5 @@
 from app.model import guards
-from app.model.level3_future import adapted_ui_spec as spec
+from app.model import adapted_ui_spec as spec
 
 LIMITS = ("MAX_ITEMS", "MAX_CHANGES", "MAX_ITEM_CHARS", "MAX_LABEL_CHARS")
 

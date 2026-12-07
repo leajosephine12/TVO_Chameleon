@@ -29,17 +29,27 @@ function ChangeSide({ label, side, tone }: { label: string; side: string; tone: 
 export function SuggestionDetail({ suggestion, status, onDecide, onPrevious, onNext }: Props) {
   // Pressing the current decision again takes it back.
   const toggle = (next: ReviewStatus) => onDecide(status === next ? 'open' : next);
+  // Advice changes nothing on the page, so its two sides and its buttons say so instead of "after" and "approve".
+  const advice = suggestion.adviceOnly === true;
+  const [approve, approved, reject, rejected] = advice
+    ? ['Note', 'Noted', 'Dismiss', 'Dismissed']
+    : ['Approve', 'Approved', 'Reject', 'Rejected'];
 
   return (
     <article className="suggestion-detail" aria-label={`Details: ${suggestion.title}`}>
       <p className="detail-summary">{suggestion.summary}</p>
 
       <div className="comparison">
-        <ChangeSide label="Now" side={suggestion.before} tone="now" />
-        <ChangeSide label="After" side={suggestion.after} tone="after" />
+        <ChangeSide label={advice ? 'Found' : 'Now'} side={suggestion.before} tone="now" />
+        <ChangeSide
+          label={advice ? 'What the author can do' : 'After'}
+          side={suggestion.after}
+          tone="after"
+        />
       </div>
 
       <div className="chips">
+        {advice && <span className="chip">Advice only: the page stays as it is</span>}
         <span className="chip">
           <i className={`dot dot-${suggestion.category}`} aria-hidden="true" />
           {CATEGORY_LABEL[suggestion.category]}
@@ -73,7 +83,7 @@ export function SuggestionDetail({ suggestion, status, onDecide, onPrevious, onN
           aria-pressed={status === 'approved'}
           onClick={() => toggle('approved')}
         >
-          {status === 'approved' ? 'Approved' : 'Approve'}
+          {status === 'approved' ? approved : approve}
         </button>
         <button
           type="button"
@@ -81,7 +91,7 @@ export function SuggestionDetail({ suggestion, status, onDecide, onPrevious, onN
           aria-pressed={status === 'rejected'}
           onClick={() => toggle('rejected')}
         >
-          {status === 'rejected' ? 'Rejected' : 'Reject'}
+          {status === 'rejected' ? rejected : reject}
         </button>
         <button type="button" className="step" aria-label="Previous suggestion" onClick={onPrevious}>
           <svg

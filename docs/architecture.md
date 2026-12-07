@@ -106,16 +106,15 @@ The fix keeps the two audiences apart from the backend to the tab:
 
 | | Dyslexia version | General accessibility version |
 |---|---|---|
-| Analyse | `POST /analyze {html, rules_only: true}` | `POST /analyze_general {html, url, render: true}`, plus a cached `{html, crawl_url, crawl_only: true}` check |
+| Analyse | `POST /analyze {html, level}` for levels 1–3 | `POST /analyze_general {html, url, render: true}`, plus a cached `{html, crawl_url, crawl_snapshot_path, crawl_only: true}` check |
 | Apply | `POST /adapted` | `POST /adapted_general` |
-| What it holds | dyslexia guideline rules (font, spacing, colour, columns, italics) | general metrics: typed page changes from the model, plus layout fixes computed in code |
+| What it holds | dyslexia rules, plain-language changes and model-proposed structural additions | general metrics: model-proposed changes, computed layout fixes, Advice and cross-page evidence |
 | Client mapper | `suggestionsFromRecommendations` | `suggestionsFromGeneralRecommendations` |
 
 - The client calls both analyses in parallel on the same HTML. Each fills only its own tab, and
   one failing leaves the other in place with a note saying what could not be run.
-- `rules_only` skips the model call in `/analyze`: its text recommendations come from the
-  general metrics, and those now arrive through `/analyze_general`. Without the flag
-  `/analyze` behaves as before.
+- Separately cached cross-page results are merged into General. The public crawl source is verified
+  separately from the local snapshot URL used for rendering. Recheck refreshes all three cached results.
 - **Computed layout fixes** (`backend/genui/computed.py`): for text size (L3), line spacing and
   justified text (L2) and line length (L1) the fix is the threshold itself, so code writes the
   CSS. They pass the same guardrails, are merged into one card per block, and are still
@@ -138,10 +137,9 @@ The fix keeps the two audiences apart from the backend to the tab:
 
 - Rendered metrics deferred: L7 style variance, L8 density, L9/L10 fold checks,
   and the paragraph-spacing half of L2.
-- Bucket 2 (spaCy/embeddings) remains deferred. The GenUI crawl covers the
+- Bucket 2 runs with model judgement and word overlap as described in the metrics map. The GenUI crawl covers the
   seven Tier E metrics using a bounded sample. J6 still needs calibration, J13
   depends on glossary coverage, and N9 reports observations without a pass/fail
   result (see `backend/genui/README.md`).
 - Applying a model text edit replaces the block's text wholesale (drops inline
   tags inside the block).
-- Levels beyond 1 are not implemented.

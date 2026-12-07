@@ -3,19 +3,20 @@ block text it needs to quote exactly. Everything here is selection and quoting; 
 import re
 from dataclasses import dataclass, field
 
-from accessibility_metrics.judgement import TEXT_JUDGEMENT
+from accessibility_metrics.judgement import HEADING_JUDGEMENT, TEXT_JUDGEMENT
 from accessibility_metrics.thresholds import THRESHOLDS
 from app.levels.level1_representation import _index_blocks #will be fixed
-from app.model.level3_future.adapted_renderer import block_text
+from app.model.adapted_renderer import block_text
 from bs4 import BeautifulSoup, Tag
 
 from .crawl import CrawlSnapshot
 from .measure import PROSE_TAGS
 from .policy import (
-    JUDGEMENT_METRICS, MAX_ANCHORS, MAX_BLOCK_CHARS, MAX_FINDINGS_IN_PROMPT, MAX_JUDGEMENT_BLOCKS, POLICY, TIER_ORDER,
+    JUDGEMENT_METRICS, JUDGEMENT_SCOPES, MAX_ANCHORS, MAX_BLOCK_CHARS, MAX_FINDINGS_IN_PROMPT, MAX_JUDGEMENT_BLOCKS, POLICY, TIER_ORDER,
 )
 
 _BLOCK_ID = re.compile(r"^[a-z][a-z0-9]*-\d+$")
+_HEADING_TAGS = {"h1", "h2", "h3", "h4", "h5", "h6"}
 _ANCHOR_TAGS = {"p", "ul", "ol", "section", "article", "table", "figure", "blockquote", "div"}
 
 
@@ -28,6 +29,7 @@ class Context:
     blocks: dict[str, dict]  # block_id -> what the model sees about it
     anchors: list[str] = field(default_factory=list)  # blocks a page-wide finding may point at
     judgement_blocks: list[str] = field(default_factory=list)
+    heading_blocks: list[str] = field(default_factory=list)  # headings the model may judge (S7 J1 J2 J3)
     terms: dict[str, list[str]] = field(default_factory=dict)  # unexplained abbreviation -> blocks that contain it
     judgement: dict[str, str] = field(default_factory=dict)
     baseline: list[dict] = field(default_factory=list)  # every finding on the unchanged page, uncapped (for the re-measure gate)
@@ -45,15 +47,13 @@ class Context:
 def is_actionable(f: dict, index: dict[str, Tag]) -> bool:
     """A finding the model may be asked to fix: the metric has a policy, and the finding points at something real."""
     policy = POLICY.get(f["metric_id"])
-    if policy is None or policy.scope == "judgement" or f.get("report_only"):
+    if policy is None or policy.scope in JUDGEMENT_SCOPES or f.get("report_only"):
         return False
     block_id, m = f["block_id"], f.get("measured", {})
     if f["metric_id"] == "T8":
         return bool(m.get("abbreviation"))
     if policy.scope == "anchor":
         return True
-    if f["metric_id"] == "S5" and "items" not in m:  # a list item with several sentences has no safe typed change
-        return False
     if f["metric_id"] == "N8" and "links" not in m:  # menu depth has no safe typed change
         return False
     if f["metric_id"] == "L12":
@@ -69,8 +69,10 @@ def _describe(block_id: str, tag: Tag, ids: dict[int, str]) -> dict:
     if tag.name == "img":
         src = (tag.get("src") or "").rsplit("/", 1)[-1]
         info.update(file_name=src, alt=tag.get("alt", ""))
-    if tag.name in {"a", "button"} or tag.get("role") == "button":
+    if tag.name in {"a", "button", "img", "svg"} or tag.get("role") == "button":
         hints = [tag.get("aria-label"), tag.get("title"), " ".join(tag.get("class", []))]
+        if tag.name in {"img", "svg"} and tag.parent is not None:  # an icon's meaning is often in its wrapper's class
+            hints.append(" ".join(tag.parent.get("class", [])))
         info["hint"] = " ".join(h for h in hints if h)[:120]
     if tag.name in {"ul", "ol"}:
         info["items"] = [
@@ -82,6 +84,16 @@ def _describe(block_id: str, tag: Tag, ids: dict[int, str]) -> dict:
     if tag.name in {"video", "audio"}:
         info["autoplay"] = tag.has_attr("autoplay")
     return info
+
+
+def _section_text(heading: Tag) -> str:
+    """The start of what a heading stands over: its following siblings up to the next heading."""
+    parts = []
+    for sibling in heading.find_next_siblings():
+        if sibling.name in _HEADING_TAGS:
+            break
+        parts.append(block_text(sibling))
+    return " ".join(" ".join(parts).split())[:300]
 
 
 def build_context(
@@ -137,6 +149,12 @@ def build_context(
 
     if judgement:
         ctx.judgement = {m: TEXT_JUDGEMENT[m] for m in JUDGEMENT_METRICS if m in TEXT_JUDGEMENT}
+        for block_id, tag in index.items():
+            if tag.name in _HEADING_TAGS and block_text(tag).strip() and len(ctx.heading_blocks) < MAX_ANCHORS:
+                ctx.heading_blocks.append(block_id)
+                ctx.blocks[block_id] = {**(ctx.blocks.get(block_id) or describe(block_id)), "section": _section_text(tag)}
+        if ctx.heading_blocks:
+            ctx.judgement.update({m: HEADING_JUDGEMENT[m] for m in JUDGEMENT_METRICS if m in HEADING_JUDGEMENT})
         for block_id, tag in index.items():
             if tag.name in {"p", "li", "blockquote"} and len(block_text(tag).split()) >= 8:
                 ctx.judgement_blocks.append(block_id)

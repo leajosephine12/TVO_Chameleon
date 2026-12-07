@@ -12,8 +12,18 @@ Keys match docs/metrics.pdf; instructions are the prompt text, verbatim.
 TEXT_JUDGEMENT: dict[str, str] = {
     "T9": "A jargon or curriculum term a Grade 3-5 reader would not know and the page never defines. Quote the term in 'original'.",
     "S4": "A sentence that lists 3 or more items or steps inline instead of using a list. Quote the sentence.",
-    "S6": "An instruction step that packs more than one action. Quote the step.",
+    "S6": "An instruction step or task paragraph that packs more than one action. Quote the step.",
+    "T5": "A sentence with two or more subordinate clauses nested inside it. Quote the whole sentence in 'original'.",
     "J15": "An ambiguous reference ('this', 'it', 'the above', 'below') with no clear antecedent. Quote the phrase with a few surrounding words.",
+}
+
+# Bucket 2 of docs/metrics-map.md, judged by the model instead of a parser or embeddings (same call as the text
+# judgements). Each one is about a heading: quote the whole heading in 'original'.
+HEADING_JUDGEMENT: dict[str, str] = {
+    "S7": "A heading whose key word is not in its first two words. Move the key word to the front.",
+    "J1": "Two headings so alike that a reader cannot tell their sections apart. Make one of them specific.",
+    "J2": "A generic heading ('Introduction', 'More', 'Part 2') that does not say what its section is about.",
+    "J3": "A heading that does not match the content of its section (shown as 'section').",
 }
 
 # Vision call (call 2)

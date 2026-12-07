@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { latestCapturePerLink, type PageCapture } from '../domain/capture';
 import type { CaptureGateway } from './ports';
 
@@ -12,6 +12,12 @@ const POLL_MS = 800;
 const RECONNECT_MS = 3000;
 const IDLE: CaptureProgress = { status: 'idle', log: [], error: null };
 
+interface CaptureRefresh {
+  gateway: CaptureGateway;
+  completedDuringRequest: PageCapture[] | null;
+  retryTimer?: ReturnType<typeof setTimeout>;
+}
+
 /** Lists earlier captures and runs new ones. `onCaptured` must be stable, as with useCallback. */
 export function useCaptures(gateway: CaptureGateway, onCaptured: (capture: PageCapture) => void) {
   const [captures, setCaptures] = useState<PageCapture[]>([]);
@@ -19,29 +25,40 @@ export function useCaptures(gateway: CaptureGateway, onCaptured: (capture: PageC
   const [progress, setProgress] = useState<CaptureProgress>(IDLE);
   const [jobId, setJobId] = useState<string | null>(null);
 
-  useEffect(() => {
-    let cancelled = false;
-    let retryTimer: ReturnType<typeof setTimeout>;
-
-    const loadCaptures = async () => {
-      try {
-        const list = await gateway.listCaptures();
-        if (cancelled) return;
-        setCaptures((current) => latestCapturePerLink([...list, ...current]));
+  const captureRefresh = useRef<CaptureRefresh | null>(null);
+  // Opening the menu and reconnecting use the same request, even if both happen at once.
+  const refresh = useCallback((): void => {
+    const state = captureRefresh.current;
+    if (!state || state.gateway !== gateway || state.completedDuringRequest) return;
+    clearTimeout(state.retryTimer);
+    const completed: PageCapture[] = [];
+    state.completedDuringRequest = completed;
+    gateway
+      .listCaptures()
+      .then((list) => {
+        if (captureRefresh.current !== state) return;
+        state.completedDuringRequest = null;
+        // Use the server's current list and preserve captures that finished while it was being fetched.
+        setCaptures(latestCapturePerLink([...list, ...completed]));
         setServerReachable(true);
-      } catch {
-        if (cancelled) return;
+      })
+      .catch(() => {
+        if (captureRefresh.current !== state) return;
+        state.completedDuringRequest = null;
         setServerReachable(false);
-        retryTimer = setTimeout(loadCaptures, RECONNECT_MS);
-      }
-    };
-
-    void loadCaptures();
-    return () => {
-      cancelled = true;
-      clearTimeout(retryTimer);
-    };
+        state.retryTimer = setTimeout(refresh, RECONNECT_MS);
+      });
   }, [gateway]);
+
+  useEffect(() => {
+    const state: CaptureRefresh = { gateway, completedDuringRequest: null };
+    captureRefresh.current = state;
+    refresh();
+    return () => {
+      captureRefresh.current = null;
+      clearTimeout(state.retryTimer);
+    };
+  }, [gateway, refresh]);
 
   useEffect(() => {
     if (!jobId) return;
@@ -60,6 +77,7 @@ export function useCaptures(gateway: CaptureGateway, onCaptured: (capture: PageC
           setJobId(null);
           const { capture } = job;
           if (capture) {
+            captureRefresh.current?.completedDuringRequest?.push(capture);
             setCaptures((list) => latestCapturePerLink([capture, ...list]));
             onCaptured(capture);
           }
@@ -90,5 +108,5 @@ export function useCaptures(gateway: CaptureGateway, onCaptured: (capture: PageC
     [gateway],
   );
 
-  return { captures, serverReachable, progress, startCapture };
+  return { captures, serverReachable, progress, startCapture, refresh };
 }

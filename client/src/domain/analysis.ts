@@ -4,6 +4,8 @@
  */
 export type RecommendationStatus = 'pending' | 'accepted' | 'denied' | 'edited';
 
+export type NavigationLink = [label: string, href: string | null];
+
 export interface Recommendation {
   id: string;
   /** "<tag>-<n>": the n-th such tag in the analysed HTML, for example "p-4". "page" for page-wide rules. */
@@ -20,10 +22,15 @@ export interface Recommendation {
   title?: string | null;
   /** "reading", "cognitive" or "wcag". */
   category?: string | null;
+  change?: { action: string; expected_items?: NavigationLink[] } | null;
   /** The HTML that replaces the block once the change is applied, built by the backend's renderer. */
   preview_html?: string | null;
   /** CSS declarations for the block, for a style change such as "font-size: 16px; line-height: 1.5". */
   preview_css?: string | null;
+  /** The other blocks a card covers, when one layout fix applies to several. The first is `block_id`. */
+  more_changes?: { block_id: string }[];
+  /** True for something that was measured but cannot be changed for the reader, such as a missing breadcrumb. */
+  advice?: boolean;
   evidence_type?: 'page' | 'crawl';
   evidence_websites?: string[];
   evidence_pages?: string[];
@@ -55,9 +62,24 @@ export interface CrawlReport {
   };
 }
 
-/** The result of applying the accepted recommendations. Only the CSS is needed to preview page-wide rules. */
+/** 1 = CSS representation, 2 = plain-language text, 3 = structure and media. */
+export type DyslexiaLevel = 1 | 2 | 3;
+
+/** The result of applying the accepted recommendations. */
 export interface Adaptation {
+  /** The adapted page. Levels 2 and 3 change the HTML itself, so this is what to preview. */
+  adaptedHtml: string;
+  /** Level 1 only (empty for levels 2 and 3). Page-wide CSS rules. */
   injectedCss: string;
+  applied: string[];
+  /** Ids of recommendations that were not applied. */
+  skipped: string[];
+  /** Same skips with the backend's reason, for example "block contains links or inline formatting". */
+  skippedDetails?: { id: string; reason?: string }[];
+}
+
+export interface GeneralAdaptation {
+  adaptedHtml: string;
   applied: string[];
   skipped: string[];
 }

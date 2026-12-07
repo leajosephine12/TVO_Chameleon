@@ -16,6 +16,8 @@ page HTML
   -> select()         page budget and no-overlap rule
   -> preview.py       the renderer builds what each change looks like on the page
   -> recommend.py     Recommendation objects for the review UI (status "pending")
+  -> advice.py        read-only cards for findings no change can fix (no model)
+  -> vision.py        read-only cards from the screenshot (a second model call, only with A11Y_VISION=1)
 reviewer accepts or denies
   -> service.apply_general   the accepted typed changes, applied by the renderer
 ```
@@ -25,9 +27,10 @@ HTML/CSS, `evidence_type`, and `evidence_websites`. A dyslexia recommendation is
 
 ## What code decides without the model
 
-Text size (L3), line spacing and justified text (L2) and line length (L1): the fix is the threshold itself, so
-`computed.py` writes the CSS. These go through the same guardrails and apply path, are merged into one
-recommendation per block, and are still returned when the model step fails.
+Text size (L3), line spacing, paragraph spacing and justified text (L2) and line length (L1): the fix is the threshold itself, so
+`computed.py` writes the CSS. These go through the same guardrails and apply path and are still returned when the
+model step fails. Blocks that need the same CSS share one card (`change` for the first block, `more_changes` for the
+rest), so a page with forty cramped paragraphs gets one layout card, listed after the model's changes.
 
 ## What the model can change
 
@@ -40,6 +43,9 @@ The model answers with a **typed change**: a closed list defined in
 | `split_paragraph` | Same words, cut into shorter paragraphs |
 | `text_to_list`, `split_into_steps` | Turn text into a list or numbered steps |
 | `split_list` | One long list becomes several lists under headings |
+| `split_list_item` | One list item with several sentences becomes several items, same words |
+| `add_image_label` | A visible label after an icon that has no text next to it |
+| `reorder_navigation` | Reorder existing links in one flat navigation landmark |
 | `add_section_heading`, `add_heading_before` | Put a heading where one is missing |
 | `set_link_text`, `set_button_label`, `add_button_label`, `set_alt_text` | Specific labels and descriptions |
 | `explain_term` | Wrap a term in `<abbr title="...">` (visible text unchanged) |
@@ -51,19 +57,33 @@ The model answers with a **typed change**: a closed list defined in
 `policy.py` is the one table that says which metric may be fixed with which change, where, and how many times.
 Thresholds always come from `accessibility_engine` (the metrics PDF), never from this package.
 
-- **Measured by code:** T1 T2 T3 T4 T7 T8, S1 S2 S3 S5, J5 J7 J8 J11 J12 J14, N8, L1 L2 L3 L4 L12, M1
-- **Judged by the model itself** (no code finding; labelled "model judgement"): T9 S4 S6 J15
+- **Measured by code, fixed with a typed change:** T1 T2 T3 T4 T6 T7 T8, S1 S2 S3 S5, J4 J5 J9 J11 J12 J14, N8,
+  L1 L2 L3 L4 L11 L12, M1
+- **Judged by the model itself** (no code finding; labelled "model judgement"): T5 T9 S4 S6 J15 in prose, and
+  S7 J1 J2 J3 on headings (each heading is shown with the start of its section)
+- **Advice only** (`advice: true`, no `change`, nothing is applied): N1 N2 N3 N6 N7 L6 M2 and a menu nested too deep
+  (N8) from code; J10 N11 L5 from the screenshot. These need navigation, layout or artwork the page does not have.
+  N1 N2 N3 N6 N7 are about the site around the page, so they are not shown for a captured lesson frame
+  (a URL under `/frames/`), which has no site around it.
+- **Not covered:** L7 to L10, T10, N10.
+
+`docs/metrics-map.md` has the status of every metric and what is only partly done.
+
 - **Crawl:** J6, J7 and J8 can suggest link labels. J13 can propose a glossary substitution.
   N4 and N5 can reorder a flat navigation. N9 and findings without enough evidence for an edit are report-only.
 
 ## Crawl metrics
 
-The Capture review automatically includes cross-page suggestions when the Capture has a public source URL.
+The Capture review automatically includes cross-page suggestions when the Capture has an allowed source URL.
 It reuses saved General and Dyslexia results and fills a separate crawl cache only if needed. The UI calls
-`POST /analyze_general` with `crawl_only: true` and the public `crawl_url` for that step. This request skips
-browser rendering and ordinary model suggestions. **Recheck page** intentionally refreshes all results
+`POST /analyze_general` with `crawl_only: true`, the public `crawl_url`, and `crawl_snapshot_path` for that step.
+This request skips browser rendering, single-page model suggestions, and Advice. **Recheck page** refreshes all results
 for the Capture. Saved links use `data-orig-href` when the capture replaced them with `#`.
-Library callers can opt in with `crawl=True` and an absolute public seed URL.
+The HTTP API uses the Capture service's `ALLOWED_HOSTS` (default `tvolearn.com`) for primary hosts. An
+embedded source must match the saved learning-activity frame and a host in `EMBED_HOSTS` or
+`tvopublishing.com`. If the services are deployed separately, give the backend read access to the
+same snapshot directory using `DATA_DIR` and the same host settings. Direct library callers can opt
+in with `crawl=True` and an absolute public seed URL.
 
 ```python
 result = analyze_general(html, url="https://example.org/unit/page", crawl=True)
@@ -88,7 +108,9 @@ failures appear in `result["crawl"]["warnings"]`.
 
 The model proposes typed `set_link_text`, `replace_text`, or `reorder_navigation` changes. The guardrails apply
 each proposal to a copy of the seed and measure it again against the same sampled pages. Navigation changes
-keep every existing item and must reduce mismatches without worsening other guarded metrics. The reviewer can
+keep every existing item and must reduce mismatches without worsening other guarded metrics. The backend records
+the original order, labels, and targets. The backend renderer and browser preview skip the reorder if these
+no longer match the page. The reviewer can
 approve the resulting preview in the app or apply accepted recommendations through `POST /adapted_general`.
 Related pages serve as evidence. The analysis response includes crawl warnings and sampled URLs.
 Recommendations carry `evidence_type="crawl"`, `evidence_websites`, and `evidence_pages`.
@@ -112,7 +134,7 @@ and every one has a test in `backend/tests/` that fails when the check is remove
 | 3 | scope | It is aimed at the finding's own block (or a listed block for page-wide findings) |
 | 4 | quotes_exact | Quoted text is copied exactly from the live block |
 | 5 | facts_preserved | No number or name is lost or invented, no content dropped |
-| 6 | rewrite_size | A rewrite is not a deletion, and T3/T4 rewrite the flagged sentence |
+| 6 | rewrite_size | A rewrite is not a deletion, T3/T4 rewrite the flagged sentence, and a heading rewrite replaces the whole heading with a specific one of at most 8 words |
 | 7 | label_quality | Link text, button labels, alt text and headings are specific and not on the stoplists |
 | 8 | css_policy | CSS values sit inside the metric's threshold, only the metric's properties |
 | 9 | rationale_numbers | Numbers in the rationale are copied from the findings |
@@ -120,7 +142,7 @@ and every one has a test in `backend/tests/` that fails when the check is remove
 | 11 | improves_metric | The page is measured again with the same code: the finding is gone, or its score is lower |
 | 12 | no_regression | Measured again: no other metric gets worse |
 | 13 | plain_text_only | (schema) No HTML, closed action list, closed CSS list |
-| 14 | budget | At most `A11Y_MAX_CHANGES` changes per page, and the policy's limit per metric, strongest first |
+| 14 | budget | At most `A11Y_MAX_CHANGES` changes per page, and the policy's limit per metric. One change of each metric before a second of any; then by the model's severity, then structure before labels before wording before CSS (`ACTION_RANK` in `policy.py`), then the PDF's tier |
 | 15 | no_overlap | No two changes on the same block, or on a block and its parent |
 
 The evidence line on each card is built from the finding (metric, what was measured, the limit, the named source),
@@ -139,6 +161,7 @@ reported in `guardrails.rejected` of the `/analyze_general` response with its re
 | `A11Y_MAX_FINDINGS` | 20 | Most findings shown to the model |
 | `A11Y_JUDGEMENT` | 1 | Set to 0 to skip the model's own judgement checks (shorter prompt, faster) |
 | `A11Y_JUDGEMENT_BLOCKS` | 12 | Most prose blocks shown for judgement checks |
+| `A11Y_VISION` | (off) | Set to 1 to send the screenshot to the model for J10 N11 L5. Needs a model that takes images and a rendered page |
 
 With `MODEL_MOCK=1` a rule-based stand-in (`standin.py`) answers in place of a model, so tests, CI and a demo without
 a model run the same pipeline, guardrails included. It is not the product.
@@ -157,7 +180,9 @@ Tests: `cd backend && MODEL_MOCK=1 uv run pytest tests`.
 
 ## Limits
 
-- Layout metrics (L1 to L4, L12) need the rendered page (`render: true`, Playwright). CSS is checked against the
+- Advice cards and the screenshot judgements skip the guardrails: they change nothing, so there is nothing to
+  apply or measure again. Their title and advice come from code; only a screenshot observation is the model's words.
+- Layout metrics (L1 to L4, L6, L12) need the rendered page (`render: true`, Playwright). CSS is checked against the
   threshold, not measured again, because there is no browser in the loop.
 - The re-measure gate uses the same heuristics as the metrics (sentence splitting, conjunction list), so a fix is
   judged by the same rules that found the problem.

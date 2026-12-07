@@ -53,7 +53,10 @@ export function PagePreview({
   onLessonTabChange,
   controls,
 }: Props) {
-  const [doc, setDoc] = useState<Document | null>(null);
+  // The loaded document, with the address it was loaded for. While a new page loads, the frame still holds the
+  // old one; changes meant for the new page must not be applied to it, so it does not count as loaded.
+  const [loaded, setLoaded] = useState<{ url: string; doc: Document | null } | null>(null);
+  const doc = loaded?.url === url ? loaded.doc : null;
   const [isFullScreen, setIsFullScreen] = useState(false);
   const previewRef = useRef<HTMLElement>(null);
 
@@ -164,7 +167,7 @@ export function PagePreview({
         title={addressLabel}
         src={url}
         sandbox="allow-same-origin"
-        onLoad={(e) => setDoc(e.currentTarget.contentDocument)}
+        onLoad={(e) => setLoaded({ url, doc: e.currentTarget.contentDocument })}
       />
     </section>
   );

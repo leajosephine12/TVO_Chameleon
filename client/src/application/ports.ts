@@ -1,4 +1,11 @@
-import type { Adaptation, Analysis, GeneralAnalysis, Recommendation } from '../domain/analysis';
+import type {
+  Adaptation,
+  Analysis,
+  DyslexiaLevel,
+  GeneralAdaptation,
+  GeneralAnalysis,
+  Recommendation,
+} from '../domain/analysis';
 import type { CaptureJob, PageCapture } from '../domain/capture';
 import type { Decisions, ReviewedPage, ReviewSession } from '../domain/review';
 
@@ -17,10 +24,13 @@ export interface CaptureGateway {
 
 /** What the app needs from the analysis backend. All calls must be given the same HTML. */
 export interface AnalysisGateway {
-  /** The dyslexia rules (fonts, spacing, colours, italics). */
-  analyze(html: string): Promise<Analysis>;
+  /** Dyslexia analysis. Level 1 is the rules (fonts, spacing, colours, italics) with no model call. Levels 2 and 3 call the model. */
+  analyze(html: string, level?: DyslexiaLevel): Promise<Analysis>;
   /** General accessibility. `url` is where the backend can open the same page to measure its layout. */
   analyzeGeneral(html: string, url: string): Promise<GeneralAnalysis>;
-  analyzeCrawl(html: string, sourceUrl: string): Promise<GeneralAnalysis>;
-  adapt(html: string, recommendations: Recommendation[]): Promise<Adaptation>;
+  analyzeCrawl(html: string, sourceUrl: string, snapshotPath: string): Promise<GeneralAnalysis>;
+  /** Applies accepted or edited dyslexia recommendations of the given level. */
+  adapt(html: string, recommendations: Recommendation[], level?: DyslexiaLevel): Promise<Adaptation>;
+  /** Applies accepted or edited general accessibility recommendations. */
+  adaptGeneral(html: string, recommendations: Recommendation[]): Promise<GeneralAdaptation>;
 }

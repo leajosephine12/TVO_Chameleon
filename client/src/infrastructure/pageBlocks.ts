@@ -110,7 +110,12 @@ export function indexBlocks(html: string): Record<string, PageBlock> {
 export function readLessonTabs(html: string): LessonTab[] {
   const page = new DOMParser().parseFromString(html, 'text/html');
   const panelIds = new Set(Array.from(page.querySelectorAll(TAB_PANEL_SELECTOR), (panel) => panel.id));
-  const orderOf = (trigger: Element) => Number(trigger.getAttribute('data-tab-order') ?? Infinity);
+  // A trigger without an order goes after those with one. Infinity - Infinity is NaN, which breaks sorting,
+  // so a missing order is a large number instead, and the sort keeps such triggers in page order.
+  const orderOf = (trigger: Element) => {
+    const order = Number(trigger.getAttribute('data-tab-order'));
+    return trigger.hasAttribute('data-tab-order') && Number.isFinite(order) ? order : Number.MAX_SAFE_INTEGER;
+  };
 
   const tabs = new Map<string, LessonTab>();
   Array.from(page.querySelectorAll('[data-tab-trigger]'))
