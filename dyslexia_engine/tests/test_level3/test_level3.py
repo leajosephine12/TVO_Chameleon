@@ -12,12 +12,12 @@ Level 3 (structure and media) tests. Only the orchestrator's two functions are c
 Running:
   uv run pytest tests/test_level3/test_level3.py -v -rs                    # L3.1 + L3.3 run, L3.2 skips without a model
   uv run --env-file .env pytest tests/test_level3/test_level3.py -v -rs    # with your model settings
-  MODEL_MOCK=1 uv run pytest tests/test_level3/test_level3.py -v -rs       # mock model (checks wiring, not flowchart content)
+  MODEL_MOCK=1 uv run pytest tests/test_level3/test_level3.py -v -rs       # mock model (flowchart labels come from the page's own steps)
+
+The "L3.2 mock flowcharts" tests at the end set MODEL_MOCK=1 themselves, so they always run.
 
 apply(3, ...) returns Level3ApplyResult(html=..., applied=[ids], skipped=[SkippedRec]). The page is `.html`.
 """
-import re
-
 import pytest
 from bs4 import BeautifulSoup
 
@@ -102,6 +102,44 @@ PROCESS_ONLY_PAGE = """<!DOCTYPE html>
   <li>If you cannot find the message, check your spam folder.</li>
   <li>Select the link in the message and choose a new password.</li>
 </ol>
+</body>
+</html>"""
+
+# Used by the mock flowchart tests: the steps are in a paragraph, in a list, or too few to chart.
+LESSON_PAGE = """<!DOCTYPE html>
+<html lang="en">
+<head><title>Salt Experiment</title></head>
+<body>
+<main>
+<h1>Salt Experiment</h1>
+<p>First, pour the water into the cup. Then stir in the salt. Finally, record the result in your notebook.</p>
+</main>
+</body>
+</html>"""
+
+LIST_LESSON_PAGE = """<!DOCTYPE html>
+<html lang="en">
+<head><title>Salt Experiment</title></head>
+<body>
+<main>
+<h1>Salt Experiment</h1>
+<ol>
+  <li>Fill the cup with water.</li>
+  <li>Add one spoon of salt.</li>
+  <li>Write down what you see.</li>
+</ol>
+</main>
+</body>
+</html>"""
+
+NO_STEPS_PAGE = """<!DOCTYPE html>
+<html lang="en">
+<head><title>Poem</title></head>
+<body>
+<main>
+<h1>Poem</h1>
+<p>Then the class reads the poem aloud together and finally moves on to the next lesson.</p>
+</main>
 </body>
 </html>"""
 
@@ -363,9 +401,10 @@ def test_l32_apply_adds_flowchart_and_keeps_steps():
     assert recs
     out = _apply(PROCESS_ONLY_PAGE, recs)
     figure = _soup(out.html).find("figure", class_="genui-flowchart")
-    # With MODEL_MOCK=1 the mock's block ids may not match the page; then the rec is skipped with a reason.
+    # Under MODEL_MOCK=1 the rec now points at a real block, so this should not skip any more.
+    # If it still skips with the mock on, treat that as a bug in the mock branch.
     if figure is None:
-        pytest.skip(f"flowchart not applied (mock model?): {[s.reason for s in out.skipped]}")
+        pytest.skip(f"flowchart not applied: {[s.reason for s in out.skipped]}")
     assert figure.find("svg") is not None
     assert figure.find("svg").get("aria-label"), "the flowchart needs a text alternative"
     assert len(_soup(out.html).find_all("li")) >= 5, "the original numbered steps must stay"
@@ -379,3 +418,34 @@ def test_l32_apply_all_three_together():
         assert phrase in text
     accounted = set(out.applied) | {s.id for s in out.skipped}
     assert {r.id for r in result.recommendations} <= accounted
+
+
+# --------------------------------------------------------------------------------------
+# L3.2 mock flowcharts (set MODEL_MOCK=1 themselves, so they always run)
+# The mock must build its labels from the selected lesson, never from another lesson's text.
+# --------------------------------------------------------------------------------------
+
+def test_l32_mock_labels_come_from_the_lesson(monkeypatch):
+    monkeypatch.setenv("MODEL_MOCK", "1")
+    recs = _recs_for(engine.analyze(3, html=LESSON_PAGE, enabled_rules=FLOWCHART_RULES), "L3.2")
+    assert len(recs) == 1
+    assert recs[0].suggestion == "Pour the water into the cup -> Stir in the salt -> Record the result in your notebook"
+    out = engine.apply(3, html=LESSON_PAGE, accepted=_accept(recs))
+    assert out.applied == [recs[0].id] and not out.skipped
+    html = out.html.lower()
+    assert "stir in the salt" in html
+    assert not any(w in html for w in ("reward", "sales", "value for")), "labels from another lesson leaked in"
+
+
+def test_l32_mock_uses_list_items_as_labels(monkeypatch):
+    monkeypatch.setenv("MODEL_MOCK", "1")
+    recs = _recs_for(engine.analyze(3, html=LIST_LESSON_PAGE, enabled_rules=FLOWCHART_RULES), "L3.2")
+    assert len(recs) == 1
+    assert recs[0].suggestion == "Fill the cup with water -> Add one spoon of salt -> Write down what you see"
+
+
+def test_l32_mock_skips_a_block_without_enough_steps(monkeypatch):
+    monkeypatch.setenv("MODEL_MOCK", "1")
+    result = engine.analyze(3, html=NO_STEPS_PAGE, enabled_rules=FLOWCHART_RULES)
+    assert result.findings["flowchart_candidates"], "the block is still detected as a possible process"
+    assert not _recs_for(result, "L3.2"), "but no flowchart is recommended without 2+ usable steps"
