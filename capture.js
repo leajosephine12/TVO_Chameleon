@@ -5,6 +5,8 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { findLessonFrame } from './lessonFrame.js';
 
+// The sites a capture may start from. Only TVO Learn by default; add more with the ALLOWED_HOSTS
+// environment variable (comma-separated). Subdomains of an allowed host are allowed too.
 export const ALLOWED_HOSTS = (process.env.ALLOWED_HOSTS || 'tvolearn.com')
     .split(',')
     .map((s) => s.trim().toLowerCase())
@@ -19,18 +21,30 @@ export const EMBED_HOSTS = [
     ...(process.env.EMBED_HOSTS || '').split(',').map((s) => s.trim().toLowerCase()).filter(Boolean)
 ];
 
+// Local test servers, which may be reached over plain http.
 const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1']);
 
+/** True when a capture may start from this host: an allowed host or one of its subdomains. */
 export function hostAllowed(host) {
     const h = String(host).toLowerCase();
     return ALLOWED_HOSTS.some((a) => h === a || h.endsWith('.' + a));
 }
 
+/** True when an embedded frame on this host may be copied: an allowed host or an embed host. */
 export function frameHostAllowed(host) {
     const h = String(host).toLowerCase();
     return hostAllowed(h) || EMBED_HOSTS.some((a) => h === a || h.endsWith('.' + a));
 }
 
+/**
+ * Checks a link before anything is fetched, and explains in plain words why one is refused.
+ * Only https TVO Learn links without a user name or password are accepted (http only for local test
+ * servers). The #section part is dropped, because it is the same page.
+ *
+ * @param {string} input the link as the user typed it
+ * @returns {URL} the link to capture
+ * @throws {Error} with a message that can be shown to the user
+ */
 export function validateUrl(input) {
     let u;
     try {
@@ -50,12 +64,16 @@ export function validateUrl(input) {
     return u;
 }
 
+// Stands in for an image a stylesheet needs but that could not be saved, so the copy makes no request.
 const TRANSPARENT_GIF = 'data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==';
+// Size limits that keep one capture from filling the disk: per saved file, and for the whole capture.
 const MAX_FILE = 15 * 1024 * 1024;
 const MAX_TOTAL = 250 * 1024 * 1024;
 
+// A short, stable fingerprint, used to name saved files and captures after the link they came from.
 const sha1 = (s) => crypto.createHash('sha1').update(s).digest('hex');
 
+// The file extension to save each kind of downloaded file with.
 const EXT_BY_TYPE = {
     'text/css': '.css',
     'image/png': '.png',
@@ -78,13 +96,14 @@ const EXT_BY_TYPE = {
     'application/vnd.ms-fontobject': '.eot'
 };
 
+/** The extension for a saved file: from its content type, else from its link, else none. */
 function extFor(contentType, url) {
     if (EXT_BY_TYPE[contentType]) return EXT_BY_TYPE[contentType];
     const m = /\.([a-z0-9]{2,5})(?:$|[?#])/i.exec(new URL(url).pathname + '?');
     return m ? '.' + m[1].toLowerCase() : '';
 }
 
-
+/** Whether a downloaded file is a stylesheet, a font or an image, from its content type or link. */
 function kindFor(ct, u) {
     let p = '';
     try { p = new URL(u).pathname.toLowerCase(); } catch { /* ignore */ }
@@ -120,6 +139,7 @@ function cssRefs(css, base) {
     return out;
 }
 
+/** Waits the given number of milliseconds. */
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // Wait until an embedded frame has loaded and stopped changing, scrolling it
@@ -518,6 +538,20 @@ function collectRefs() {
     return [...out];
 }
 
+/**
+ * Captures a TVO Learn page into a folder of its own: a static copy with no scripts (index.html), its
+ * embedded lessons (frames/), every image, font and stylesheet it uses (assets/), a reference
+ * screenshot, and meta.json describing the capture.
+ *
+ * It opens the page in a headless browser, scrolls and opens tabs and collapsed sections so all the
+ * content loads, saves the files the page uses, and then freezes the page into plain HTML that points at
+ * the saved files instead of the live site.
+ *
+ * @param {string} inputUrl the TVO Learn link to capture (checked with validateUrl)
+ * @param {string} outRoot the folder that holds all captures; this one goes in a new folder inside it
+ * @param {(message: string) => void} [log] called with each progress step, as shown in the capture menu
+ * @returns {Promise<object>} the capture's metadata, as also written to meta.json
+ */
 export async function capture(inputUrl, outRoot, log = () => { }) {
     const url = validateUrl(inputUrl);
     const id = Date.now().toString(36) + '-' + sha1(url.href).slice(0, 6);
@@ -525,6 +559,7 @@ export async function capture(inputUrl, outRoot, log = () => { }) {
     const assetsDir = path.join(dir, 'assets');
     await fs.mkdir(assetsDir, { recursive: true });
 
+    // Problems that did not stop the capture (a file too large, the size limit reached), each recorded once.
     const warnings = [];
     const warn = (m) => { if (!warnings.includes(m)) warnings.push(m); };
     const resources = new Map(); // absolute url -> { file, type }
@@ -532,6 +567,7 @@ export async function capture(inputUrl, outRoot, log = () => { }) {
     const embedInfo = [];
     let total = 0;
 
+    // Saves one downloaded file under assets/, once per link and within the size limits.
     const store = async (u, body, ct, rt) => {
         if (resources.has(u)) return;
         if (body.length > MAX_FILE) { warn('Skipped a file over 15 MB: ' + u); return; }
@@ -856,6 +892,7 @@ function freezeInPage({ map, embeds, cidPrefix, TRANSPARENT_GIF }) {
     ));
     const fullHeight = Math.max(document.documentElement.scrollHeight, document.body ? document.body.scrollHeight : 0);
     const docHeight = boxHeight >= 200 && boxHeight <= fullHeight ? boxHeight : fullHeight;
+    // abs: a link made absolute, without its #part. local: the saved copy of a link, or null if none.
     const abs = (u) => { try { return new URL(u, document.baseURI).href.split('#')[0]; } catch { return null; } };
     const local = (u) => { const a = u && abs(u); return a && map[a] ? map[a] : null; };
 
@@ -885,6 +922,7 @@ function freezeInPage({ map, embeds, cidPrefix, TRANSPARENT_GIF }) {
         });
     });
 
+    // Points every url() in a stylesheet at the saved copy, or at a blank image when there is none.
     const rewriteCss = (css) => css.replace(/url\(\s*(['"]?)([^'")]+)\1\s*\)/gi, (m, _q, u) => {
         const t = u.trim();
         if (t.startsWith('data:') || t.startsWith('#')) return m;
@@ -894,6 +932,7 @@ function freezeInPage({ map, embeds, cidPrefix, TRANSPARENT_GIF }) {
         return 'url("' + TRANSPARENT_GIF + '")';
     });
 
+    // Replaces content that could not be copied with a grey box of the same size, labelled with what was there.
     const placeholder = (el, label) => {
         const r = el.getBoundingClientRect();
         const d = document.createElement('div');
