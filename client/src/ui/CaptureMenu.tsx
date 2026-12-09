@@ -179,9 +179,8 @@ export function CaptureMenu({
             </button>
           </form>
           {!serverReachable && (
-            <p className="capture-note">
-              The capture server did not answer, so only the sample page is available. Start it (npm start)
-              and try again.
+            <p className="capture-note" role="status">
+              The capture server did not answer. Reconnecting automatically…
             </p>
           )}
           <CaptureProgressView

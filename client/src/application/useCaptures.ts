@@ -9,7 +9,14 @@ export interface CaptureProgress {
 }
 
 const POLL_MS = 800;
+const RECONNECT_MS = 3000;
 const IDLE: CaptureProgress = { status: 'idle', log: [], error: null };
+
+interface CaptureRefresh {
+  gateway: CaptureGateway;
+  completedDuringRequest: PageCapture[] | null;
+  retryTimer?: ReturnType<typeof setTimeout>;
+}
 
 /** Lists earlier captures and runs new ones. `onCaptured` must be stable, as with useCallback. */
 export function useCaptures(gateway: CaptureGateway, onCaptured: (capture: PageCapture) => void) {
@@ -18,29 +25,40 @@ export function useCaptures(gateway: CaptureGateway, onCaptured: (capture: PageC
   const [progress, setProgress] = useState<CaptureProgress>(IDLE);
   const [jobId, setJobId] = useState<string | null>(null);
 
-  // Asks the server for its captures again. The server may have been started after the app was opened, so this
-  // runs whenever the reviewer opens the capture menu, not only once.
-  const isMounted = useRef(true);
-  useEffect(() => {
-    isMounted.current = true;
-    return () => {
-      isMounted.current = false;
-    };
-  }, []);
-  const refresh = useCallback(() => {
+  const captureRefresh = useRef<CaptureRefresh | null>(null);
+  // Opening the menu and reconnecting use the same request, even if both happen at once.
+  const refresh = useCallback((): void => {
+    const state = captureRefresh.current;
+    if (!state || state.gateway !== gateway || state.completedDuringRequest) return;
+    clearTimeout(state.retryTimer);
+    const completed: PageCapture[] = [];
+    state.completedDuringRequest = completed;
     gateway
       .listCaptures()
       .then((list) => {
-        if (!isMounted.current) return;
-        setCaptures((known) => latestCapturePerLink([...list, ...known]));
+        if (captureRefresh.current !== state) return;
+        state.completedDuringRequest = null;
+        // Use the server's current list and preserve captures that finished while it was being fetched.
+        setCaptures(latestCapturePerLink([...list, ...completed]));
         setServerReachable(true);
       })
       .catch(() => {
-        if (isMounted.current) setServerReachable(false);
+        if (captureRefresh.current !== state) return;
+        state.completedDuringRequest = null;
+        setServerReachable(false);
+        state.retryTimer = setTimeout(refresh, RECONNECT_MS);
       });
   }, [gateway]);
 
-  useEffect(refresh, [refresh]);
+  useEffect(() => {
+    const state: CaptureRefresh = { gateway, completedDuringRequest: null };
+    captureRefresh.current = state;
+    refresh();
+    return () => {
+      captureRefresh.current = null;
+      clearTimeout(state.retryTimer);
+    };
+  }, [gateway, refresh]);
 
   useEffect(() => {
     if (!jobId) return;
@@ -59,6 +77,7 @@ export function useCaptures(gateway: CaptureGateway, onCaptured: (capture: PageC
           setJobId(null);
           const { capture } = job;
           if (capture) {
+            captureRefresh.current?.completedDuringRequest?.push(capture);
             setCaptures((list) => latestCapturePerLink([capture, ...list]));
             onCaptured(capture);
           }
