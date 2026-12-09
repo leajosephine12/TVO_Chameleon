@@ -8,6 +8,7 @@ Nothing about wording, headings, labels, lists or styles is hardcoded: those com
 ```
 page HTML
   -> measure.py       the accessibility engine's findings (T, S, J, N, M metrics; L metrics when the page was rendered)
+  -> crawl.py         bounded same-origin sample for the seven Tier E metrics
   -> context.py       pick the findings the model may act on, and quote the blocks it needs
   -> prompt.py        one prompt, listing only the metrics and typed changes that are on this page
   -> planner.py       ONE model call: {"proposals": [ {metric_id, block_id, rationale, severity, change} ]}
@@ -21,8 +22,8 @@ reviewer accepts or denies
   -> service.apply_general   the accepted typed changes, applied by the renderer
 ```
 
-The Recommendation is the team's shared object plus four optional fields: `title`, `category`, `change` (the typed
-change) and `preview_html` or `preview_css`. A dyslexia recommendation is still a valid one.
+The Recommendation is the team's shared object plus optional GenUI fields: `title`, `category`, `change`, preview
+HTML/CSS, `evidence_type`, and `evidence_websites`. A dyslexia recommendation is still a valid one.
 
 ## What code decides without the model
 
@@ -44,13 +45,14 @@ The model answers with a **typed change**: a closed list defined in
 | `split_list` | One long list becomes several lists under headings |
 | `split_list_item` | One list item with several sentences becomes several items, same words |
 | `add_image_label` | A visible label after an icon that has no text next to it |
+| `reorder_navigation` | Reorder existing links in one flat navigation landmark |
 | `add_section_heading`, `add_heading_before` | Put a heading where one is missing |
 | `set_link_text`, `set_button_label`, `add_button_label`, `set_alt_text` | Specific labels and descriptions |
 | `explain_term` | Wrap a term in `<abbr title="...">` (visible text unchanged) |
 | `stop_autoplay` | Remove autoplay and show the controls |
 | `set_style` | A short list of safe CSS properties, with checked values |
 
-## Metrics covered (34 with a fix, 10 as advice)
+## Metrics covered
 
 `policy.py` is the one table that says which metric may be fixed with which change, where, and how many times.
 Thresholds always come from `accessibility_engine` (the metrics PDF), never from this package.
@@ -63,9 +65,62 @@ Thresholds always come from `accessibility_engine` (the metrics PDF), never from
   (N8) from code; J10 N11 L5 from the screenshot. These need navigation, layout or artwork the page does not have.
   N1 N2 N3 N6 N7 are about the site around the page, so they are not shown for a captured lesson frame
   (a URL under `/frames/`), which has no site around it.
-- **Not covered:** L7 to L10, T10, N10, and the metrics that need other pages (crawl, issue #17).
+- **Not covered:** L7 to L10, T10, N10.
 
 `docs/metrics-map.md` has the status of every metric and what is only partly done.
+
+- **Crawl:** J6, J7 and J8 can suggest link labels. J13 can propose a glossary substitution.
+  N4 and N5 can reorder a flat navigation. N9 and findings without enough evidence for an edit are report-only.
+
+## Crawl metrics
+
+The Capture review automatically includes cross-page suggestions when the Capture has an allowed source URL.
+It reuses saved General and Dyslexia results and fills a separate crawl cache only if needed. The UI calls
+`POST /analyze_general` with `crawl_only: true`, the public `crawl_url`, and `crawl_snapshot_path` for that step.
+This request skips browser rendering, single-page model suggestions, and Advice. **Recheck page** refreshes all results
+for the Capture. Saved links use `data-orig-href` when the capture replaced them with `#`.
+The HTTP API uses the Capture service's `ALLOWED_HOSTS` (default `tvolearn.com`) for primary hosts. An
+embedded source must match the saved learning-activity frame and a host in `EMBED_HOSTS` or
+`tvopublishing.com`. If the services are deployed separately, give the backend read access to the
+same snapshot directory using `DATA_DIR` and the same host settings. Direct library callers can opt
+in with `crawl=True` and an absolute public seed URL.
+
+```python
+result = analyze_general(html, url="https://example.org/unit/page", crawl=True)
+```
+
+`crawl.py` follows unique links breadth-first on the same scheme, host, and port. Direct links are tried
+before deeper links. At each page, links within the main content are tried before surrounding navigation.
+It samples at most six pages total (including the supplied page), uses a five-second timeout and a one-megabyte
+response limit, accepts HTML only, does not follow redirects, sends no cookies or credentials, and rejects hosts
+that resolve to non-public IP addresses. External links, static assets, and failed fetches are excluded; fetch
+failures appear in `result["crawl"]["warnings"]`.
+
+| Metric | Comparison and validation |
+| --- | --- |
+| J6 | Compare the link label with the fetched destination title and H1 using binary word-vector cosine similarity, excluding common words. The PDF's 0.3 threshold is provisional until calibrated on TVO examples. A proposed label must be a short title or H1 actually observed on the destination. |
+| J7 | Compare the destinations that use the same normalized label. |
+| J8 | Compare labels for the same destination. The seed can use the unique most common label. A tie stays report-only. |
+| J13 | Compare whole-word occurrences from the explicit `UNIT_TERMS` glossary in visible prose. A proposal can replace only the observed alias with the canonical term, and a sampled peer must use that term. Extend the glossary with reviewed curriculum equivalents. |
+| N4 | Compare the DOM order of shared links in the first comparable navigation landmark. |
+| N5 | Compare the help/contact link's landmark and one-based link position. A proposal can move only the help item within the same flat primary navigation to the unique most common peer position. Ambiguous matches and moves between landmarks stay report-only. |
+| N9 | Use the Capture source as the entry page. Report top-level navigation item counts for direct links and lists, plus the shortest observed paths through sampled HTML links. Complex navigation can have an unknown item count. There is no pass/fail click limit. |
+
+The model proposes typed `set_link_text`, `replace_text`, or `reorder_navigation` changes. The guardrails apply
+each proposal to a copy of the seed and measure it again against the same sampled pages. Navigation changes
+keep every existing item and must reduce mismatches without worsening other guarded metrics. The backend records
+the original order, labels, and targets. The backend renderer and browser preview skip the reorder if these
+no longer match the page. The reviewer can
+approve the resulting preview in the app or apply accepted recommendations through `POST /adapted_general`.
+Related pages serve as evidence. The analysis response includes crawl warnings and sampled URLs.
+Recommendations carry `evidence_type="crawl"`, `evidence_websites`, and `evidence_pages`.
+General suggestions stay in one review list. Identical proposed patches share a card, and an overlapping
+cross-page replacement yields to the existing page suggestion. Relevant URLs appear under **Related page
+sources** on that suggestion. Report-only findings, including N9, are grouped in a collapsed disclosure
+below the suggestions.
+
+The report includes N9 paths and observations that did not yield an edit. Crawl findings enter the model
+context only when the run opts into crawl and the finding is actionable.
 
 ## The guardrails
 
@@ -116,7 +171,8 @@ a model run the same pipeline, guardrails included. It is not the product.
 ```python
 from genui import analyze_general, apply_general
 
-result = analyze_general(html)               # {"recommendations": [...], "findings": [...], "guardrails": {...}, "model_error": ..., "vision_error": ...}
+result = analyze_general(html)               # page-only analysis; crawl is opt-in
+result = analyze_general(html, url=url, crawl=True)  # includes the bounded crawl report
 adapted = apply_general(html, accepted)      # {"adapted_html", "applied", "skipped", "skipped_reasons"}
 ```
 

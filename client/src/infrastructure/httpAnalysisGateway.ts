@@ -1,5 +1,5 @@
 import type { AnalysisGateway } from '../application/ports';
-import type { DyslexiaLevel, Recommendation } from '../domain/analysis';
+import type { CrawlReport, DyslexiaLevel, Recommendation } from '../domain/analysis';
 import { requestJson } from './requestJson';
 
 interface AnalyzeResponse {
@@ -31,10 +31,21 @@ const postJson = (body: unknown): RequestInit => ({
 
 const normalizeSkipped = (items: RawSkipped[] = []): { id: string; reason?: string }[] =>
   items.map((s) =>
-    typeof s === 'string'
-      ? { id: s }
-      : { id: s.id ?? s.block_id ?? 'unknown', reason: s.reason },
+    typeof s === 'string' ? { id: s } : { id: s.id ?? s.block_id ?? 'unknown', reason: s.reason },
   );
+
+async function generalAnalysis(body: object) {
+  const response = await requestJson<AnalyzeResponse & { layout_error: string | null; crawl?: CrawlReport }>(
+    '/backend/analyze_general',
+    postJson(body),
+  );
+  return {
+    recommendations: response.recommendations,
+    modelError: response.model_error,
+    layoutError: response.layout_error,
+    crawl: response.crawl,
+  };
+}
 
 /** Talks to the analysis backend through the capture server's /backend forwarding (see backendProxy.js). */
 export function createHttpAnalysisGateway(): AnalysisGateway {
@@ -45,19 +56,9 @@ export function createHttpAnalysisGateway(): AnalysisGateway {
       const response = await requestJson<AnalyzeResponse>('/backend/analyze', postJson(body));
       return { recommendations: response.recommendations, modelError: response.model_error };
     },
-
-    analyzeGeneral: async (html: string, url: string) => {
-      const response = await requestJson<AnalyzeResponse & { layout_error: string | null }>(
-        '/backend/analyze_general',
-        postJson({ html, url, render: true }),
-      );
-      return {
-        recommendations: response.recommendations,
-        modelError: response.model_error,
-        layoutError: response.layout_error,
-      };
-    },
-
+    analyzeGeneral: (html, url) => generalAnalysis({ html, url, render: true }),
+    analyzeCrawl: (html, sourceUrl, snapshotPath) =>
+      generalAnalysis({ html, crawl_url: sourceUrl, crawl_snapshot_path: snapshotPath, crawl_only: true }),
     adapt: async (html: string, recommendations: Recommendation[], level: DyslexiaLevel = 1) => {
       const response = await requestJson<AdaptedResponse>(
         '/backend/adapted',

@@ -1,3 +1,5 @@
+import type { CrawlReport, NavigationLink } from './analysis';
+
 /** Review rules. No React, DOM or storage here, so this layer can be reused and tested on its own. */
 
 export type ReviewStatus = 'open' | 'approved' | 'rejected';
@@ -11,7 +13,7 @@ export type Patch =
   | { kind: 'insert'; selector: string; position: 'before' | 'after' | 'prepend' | 'append'; html: string }
   | { kind: 'replaceText'; selector: string; find: string; text: string }
   /** Swaps the element for the given HTML. Empty HTML removes the element and keeps what was inside it, if any. */
-  | { kind: 'replaceElement'; selector: string; html: string }
+  | { kind: 'replaceElement'; selector: string; html: string; expectedNavigation?: NavigationLink[] }
   /** Sets the element's inline style. An empty style removes it. */
   | { kind: 'setStyle'; selector: string; style: string };
 
@@ -29,6 +31,7 @@ export interface Suggestion {
   wcagCheck: WcagCheck | null;
   /** Where the finding comes from, such as a tool or a guideline. */
   evidence?: string;
+  crawlEvidence?: { websites: string[]; pages: string[] };
   whatWouldChange: string;
   before: string;
   after: string;
@@ -66,11 +69,13 @@ export interface ReviewVersion {
   /** Visitors of this version also get what was approved for this other version. */
   builtOnVersionId?: string;
   suggestions: Suggestion[];
+  crawl?: CrawlReport;
 }
 
 export interface ReviewedPage {
   label: string;
   url: string;
+  sourceUrl?: string;
 }
 
 export type Decisions = Record<string, ReviewStatus>;

@@ -1,11 +1,9 @@
 
-"""TVO_Chameleon/dyslexia_engine/app/model/level3_future/adapted_renderer.py
-
-Apply a validated AdaptedUISpec to HTML without executing arbitrary HTML or DOM operations."""
+"""Apply a validated AdaptedUISpec to HTML without executing arbitrary HTML or DOM operations."""
 import re
 from dataclasses import dataclass, field
 
-from bs4 import BeautifulSoup, NavigableString, Tag
+from bs4 import BeautifulSoup, Comment, NavigableString, Tag
 
 from ..levels.level1_representation import _index_blocks
 from .adapted_ui_spec import AdaptedUISpec
@@ -162,6 +160,31 @@ def _replace_button_text(soup: BeautifulSoup, tag: Tag, label: str) -> bool:
             tag.append(span)
     tag["aria-label"] = label
     return True
+
+
+def navigation_items(tag: Tag) -> list[Tag]:
+    """The movable items of a flat nav, or an empty list for more complex markup."""
+    if tag.name != "nav":
+        return []
+    children = tag.find_all(recursive=False)
+    if len(children) == 1 and children[0].name in {"ul", "ol"}:
+        items = children[0].find_all(recursive=False)
+        if all(item.name == "li" and len(item.find_all("a")) == 1 and not item.find(["nav", "ul", "ol"])
+               for item in items):
+            return items
+    return children if all(child.name == "a" for child in children) else []
+
+
+def navigation_signature(items: list[Tag]) -> list[tuple[str, str | None]]:
+    """Capture each link's label and target in its original order."""
+    links = [item if item.name == "a" else item.find("a") for item in items]
+    result = []
+    for link in links:
+        href = link.get("href")
+        if href == "#":
+            href = link.get("data-orig-href") or href
+        result.append((_squash(link.get_text()), href))
+    return result
 
 
 def apply_adapted_spec(html: str, spec: AdaptedUISpec) -> RenderResult:
@@ -346,6 +369,21 @@ def apply_adapted_spec(html: str, spec: AdaptedUISpec) -> RenderResult:
                 label["class"] = ["genui-image-label"]
                 label.string = change.label
                 tag.insert_after(label)
+            elif change.action == "reorder_navigation":
+                items = navigation_items(tag)
+                if navigation_signature(items) != change.expected_items:
+                    raise ValueError("navigation labels, targets or order no longer match the reviewed page")
+                ordered = [index.get(item_id) for item_id in change.item_ids]
+                if len(ordered) != len(items) or {id(item) for item in ordered} != {id(item) for item in items}:
+                    raise ValueError("item ids must contain every current navigation item exactly once")
+                slots = []
+                for item in items:
+                    slot = Comment("navigation item slot")
+                    item.insert_before(slot)
+                    item.extract()
+                    slots.append(slot)
+                for slot, item in zip(slots, ordered):
+                    slot.replace_with(item)
             elif change.action == "stop_autoplay":
                 if tag.name not in {"video", "audio"}:
                     raise ValueError("target is not a video or audio element")

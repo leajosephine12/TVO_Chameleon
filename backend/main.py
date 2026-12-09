@@ -26,17 +26,19 @@ Or MODEL_MOCK=1 for no model, or Ollama per dyslexia_engine/.env.example.
 
 Run: uv run uvicorn main:app --port 8001
 """
+import json
 import os
 import re
 from pathlib import Path
 import logging
+from urllib.parse import urlsplit
 
 from accessibility_metrics import analyze_text, structure_checks
 from accessibility_metrics.judgement import TEXT_JUDGEMENT, VISION_JUDGEMENT
 
 from bs4 import BeautifulSoup
 from fastapi import FastAPI, HTTPException
-from pydantic import BaseModel
+from pydantic import BaseModel, HttpUrl
 
 from app import adaptation_engine as dys_engine
 from app.levels.level1_representation import _index_blocks
@@ -90,6 +92,72 @@ class AnalyzeRequest(BaseModel):
     # recommendations come from the general metrics, which it gets from /analyze_general instead.
     rules_only: bool = False
 
+
+class GeneralAnalyzeRequest(AnalyzeRequest):
+    # The public source is separate from the URL used to render a local snapshot.
+    crawl_url: HttpUrl | None = None
+    crawl_only: bool = False
+    crawl_snapshot_path: str | None = None
+
+
+_CRAWL_FRAME_PATH = re.compile(r"/snapshots/([a-z0-9-]+)/frames/(f[0-9]+\.html)")
+
+
+def _host_matches(host: str, domains: str) -> bool:
+    allowed = [domain.strip().lower() for domain in domains.split(",") if domain.strip()]
+    return any(host == domain or host.endswith("." + domain) for domain in allowed)
+
+
+def _captured_lesson_matches(snapshot_path: str, crawl_url: HttpUrl) -> bool:
+    """Check the embedded source against the saved learning-activity frame, never the request HTML."""
+    match = _CRAWL_FRAME_PATH.fullmatch(snapshot_path)
+    if not match:
+        return False
+    capture_id, filename = match.groups()
+    repo = Path(__file__).resolve().parents[1]
+    root = (repo / os.environ.get("DATA_DIR", "snapshots")).resolve()
+    capture = (root / capture_id).resolve()
+    if capture.parent != root:
+        return False
+    frame_path = f"frames/{filename}"
+    frame_file = (capture / frame_path).resolve()
+    if not frame_file.is_relative_to(capture):
+        return False
+    try:
+        meta = json.loads((capture / "meta.json").read_text(encoding="utf-8"))
+        if not isinstance(meta, dict) or meta.get("id") != capture_id:
+            return False
+        outer = urlsplit(meta.get("sourceUrl", ""))
+        if not _host_matches(outer.hostname or "", os.environ.get("ALLOWED_HOSTS") or "tvolearn.com"):
+            return False
+        if "lessonFrame" in meta:
+            lesson_frame = meta["lessonFrame"]
+        else:
+            # Older Capture metadata did not store this field.
+            page = BeautifulSoup((capture / "index.html").read_text(encoding="utf-8"), "html.parser")
+            frame = page.select_one("iframe#la_iframe")
+            lesson_frame = frame.get("src") if frame else None
+        if lesson_frame != frame_path:
+            return False
+        saved = BeautifulSoup(frame_file.read_text(encoding="utf-8"), "html.parser")
+        source = saved.html.get("data-captured-from") if saved.html else None
+        return bool(source and urlsplit(source)._replace(fragment="") == urlsplit(str(crawl_url))._replace(fragment=""))
+    except (OSError, TypeError, UnicodeError, ValueError):
+        return False
+
+
+def _validate_crawl_source(crawl_url: HttpUrl, snapshot_path: str | None) -> None:
+    if crawl_url.scheme != "https" or crawl_url.username or crawl_url.password:
+        raise HTTPException(status_code=422, detail="Crawl sources must be HTTPS URLs without credentials.")
+    host = (crawl_url.host or "").lower().rstrip(".")
+    if _host_matches(host, os.environ.get("ALLOWED_HOSTS") or "tvolearn.com"):
+        return
+    embeds = f"tvopublishing.com,{os.environ.get('EMBED_HOSTS', '')}"
+    if _host_matches(host, embeds) and snapshot_path and _captured_lesson_matches(snapshot_path, crawl_url):
+        return
+    raise HTTPException(status_code=422, detail="The crawl source is not an allowed Capture or saved lesson URL.")
+
+
 class AdaptRequest(BaseModel):
     html: str
     recommendations: list[Recommendation]
@@ -122,7 +190,12 @@ def _page(req: AnalyzeRequest) -> tuple[str, dict | None]:
 
 
 @app.post("/analyze_general")
-def analyze_general_page(req: AnalyzeRequest):
+def analyze_general_page(req: GeneralAnalyzeRequest):
+    crawl_url = req.crawl_url
+    if crawl_url is not None:
+        _validate_crawl_source(crawl_url, req.crawl_snapshot_path)
+    if req.crawl_only and (crawl_url is None or req.render):
+        raise HTTPException(status_code=422, detail="Crawl-only analysis needs a crawl_url and render must be false.")
     layout_error = None
     try:
         html, rendered = _page(req)
@@ -132,7 +205,11 @@ def analyze_general_page(req: AnalyzeRequest):
         if not req.html:
             raise HTTPException(status_code=502, detail=f"The page could not be rendered: {e}")
         html, rendered, layout_error = req.html, None, (str(e).splitlines() or [type(e).__name__])[0]
-    return {**analyze_general(html, req.url, rendered), "layout_error": layout_error}
+    result = analyze_general(
+        html, req.url, rendered, crawl=crawl_url is not None,
+        crawl_url=str(crawl_url) if crawl_url is not None else None, crawl_only=req.crawl_only,
+    )
+    return {**result, "layout_error": layout_error}
 
 
 @app.post("/adapted_general")

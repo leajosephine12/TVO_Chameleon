@@ -198,6 +198,46 @@ export function ReviewPanel({
             )}
           />
         )}
+        {!isLoading && version.crawl && (
+          <details className="version-note">
+            <summary>Related-page observations</summary>
+            {version.crawl.warnings.map(({ url, reason }, index) => (
+              <p key={index}>
+                {reason} · {url}
+              </p>
+            ))}
+            {version.crawl.report_findings?.map(({ metric_id, detail, pages }, index) => (
+              <details key={index}>
+                <summary>
+                  {metric_id} · {detail}
+                </summary>
+                <ul>
+                  {pages.map((page) => (
+                    <li key={page}>{page}</li>
+                  ))}
+                </ul>
+              </details>
+            ))}
+            {version.crawl.navigation && (
+              <details>
+                <summary>N9 · Observed navigation</summary>
+                <p>Entry page · {version.crawl.navigation.entry_page}</p>
+                <ul>
+                  {version.crawl.navigation.routes.map(
+                    ({ page, click_depth, path, top_level_items }, index) => (
+                      <li key={index}>
+                        {page} ·{' '}
+                        {click_depth === null ? 'No path found in the sample' : `${click_depth} click(s)`}
+                        {top_level_items !== null && ` · ${top_level_items} top-level item(s)`}
+                        {path.length > 1 && <div>{path.join(' → ')}</div>}
+                      </li>
+                    ),
+                  )}
+                </ul>
+              </details>
+            )}
+          </details>
+        )}
       </div>
       <footer className="review-footer">
         {activeGroup && <span className="footer-scope">{activeGroup.label}:</span>}

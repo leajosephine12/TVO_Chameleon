@@ -194,6 +194,9 @@ function toSuggestion(rec: Recommendation, patch: Patch, block: PageBlock | unde
     priority: priorityOf(rec.severity),
     wcagCheck: null,
     evidence: rec.evidence,
+    ...(rec.evidence_type === 'crawl' && {
+      crawlEvidence: { websites: rec.evidence_websites ?? [], pages: rec.evidence_pages ?? [] },
+    }),
     whatWouldChange: describeChange(rec, patch),
     before,
     after,
@@ -317,7 +320,14 @@ export function suggestionsFromGeneralRecommendations(
       });
     }
     if (!block || !rec.preview_html) return [];
-    const patch: Patch = { kind: 'replaceElement', selector: block.selector, html: rec.preview_html };
+    const expectedNavigation = rec.change?.expected_items;
+    if (rec.change?.action === 'reorder_navigation' && !expectedNavigation?.length) return [];
+    const patch: Patch = {
+      kind: 'replaceElement',
+      selector: block.selector,
+      html: rec.preview_html,
+      ...(expectedNavigation && { expectedNavigation }),
+    };
     return [
       {
         ...toSuggestion(rec, patch, block),

@@ -25,6 +25,7 @@ Structural changes (rebuild the content of ONE block in a fixed, renderer-define
 - split_list:        {"groups": [{"label", "item_ids": [...]}, ...], "level"?}  one list becomes several, each under a heading
 - split_list_item:   {"items": [...], "expected_original"}  one list item becomes several, same words (no rewriting)
 - add_image_label:   {"label"}  a visible text label right after an image or icon that has no text next to it
+- reorder_navigation: {"item_ids": [...], "expected_items": [[label, href], ...]}  reorder unchanged links
 
 There is deliberately no way to send HTML, run an arbitrary DOM operation, delete an element or move one.
 expected_original is a precondition: the block's text as the backend saw it. If the live text differs
@@ -329,11 +330,25 @@ class AddImageLabel(_Structural):
     label: Label
 
 
+class NavigationOrder(_Structural):
+    """The order proposed by the model for the existing navigation items."""
+
+    block_id: TargetId
+    action: Literal["reorder_navigation"] = "reorder_navigation"
+    item_ids: list[BlockId] = Field(min_length=2, max_length=MAX_ITEMS)
+
+
+class ReorderNavigation(NavigationOrder):
+    """Reorder links only if their original labels, targets and order still match."""
+
+    expected_items: list[tuple[str, str | None]] = Field(min_length=2, max_length=MAX_ITEMS)
+
+
 Change = Annotated[
     Union[
         ReplaceText, SetStyle, TextToList, SplitIntoSteps, AddButtonLabel, GroupMenuItems,
         SetLinkText, SetButtonLabel, SetAltText, AddSectionHeading,
-        SplitParagraph, ExplainTerm, AddHeadingBefore, StopAutoplay, SplitList, SplitListItem, AddImageLabel,
+        SplitParagraph, ExplainTerm, AddHeadingBefore, StopAutoplay, SplitList, SplitListItem, AddImageLabel, ReorderNavigation,
     ],
     Field(discriminator="action"),
 ]
@@ -342,7 +357,7 @@ STRUCTURAL_ACTIONS = (
     "text_to_list", "split_into_steps", "add_button_label", "group_menu_items",
     "set_link_text", "set_button_label", "set_alt_text", "add_section_heading",
     "split_paragraph", "explain_term", "add_heading_before", "stop_autoplay", "split_list",
-    "split_list_item", "add_image_label",
+    "split_list_item", "add_image_label", "reorder_navigation",
 )
 
 

@@ -6,6 +6,7 @@ the product: with a real model (Ollama, Claude, anything OpenAI-format) none of 
 """
 import json
 import re
+from collections import Counter
 
 _SPLIT_AT = re.compile(r",\s+(?:and|but|so|which|because)\s+|\s+(?:and|but|because|although|while)\s+|;\s+|,\s+")
 _SENTENCE_END = re.compile(r"(?<=[.!?])\s+(?=[A-Z\"'(])")
@@ -60,6 +61,34 @@ def _proposal(finding: dict, data: dict) -> dict | None:
             return make({"action": "split_paragraph", "parts": parts}, "Paragraph cut into shorter ones.")
     if m == "J5":
         return make({"action": "set_link_text", "text": f"Read about {_slug_words(block.get('href', ''))}"[:40]}, "Link text now says where it goes.")
+    if m == "J6" and measured.get("allowed_labels"):
+        return make({"action": "set_link_text", "text": measured["allowed_labels"][0]}, "Name the sampled destination.")
+    if m == "J7":
+        title = measured.get("destination_title")
+        if title:
+            return make({"action": "set_link_text", "text": title[:80]}, "Link text now distinguishes its destination.")
+    if m == "J8":
+        labels = [item["label"] for item in measured.get("labels", []) if item.get("label")]
+        if labels:
+            common = Counter(labels).most_common()
+            label = max(common, key=lambda item: (item[1], -len(item[0])))[0]
+            if label != block.get("text"):
+                return make({"action": "set_link_text", "text": label[:80]}, "Link text now matches the label used elsewhere.")
+    if m == "N4" and measured.get("items"):
+        order = measured["other_orders"][0]["order"]
+        items = measured["items"]
+        common = iter(sorted((item for item in items if item["target"] in order),
+                             key=lambda item: order.index(item["target"])))
+        item_ids = [(next(common) if item["target"] in order else item)["block_id"] for item in items]
+        return make({"action": "reorder_navigation", "item_ids": item_ids}, "Match the sampled navigation order.")
+    if m == "N5" and measured.get("items"):
+        ids = [item["block_id"] for item in measured["items"]]
+        help_item = ids.pop(measured["seed_position"]["position"] - 1)
+        ids.insert(measured["target_position"] - 1, help_item)
+        return make({"action": "reorder_navigation", "item_ids": ids}, "Match the help link position on related pages.")
+    if m == "J13":
+        return make({"action": "replace_text", "original": measured["original"], "value": measured["canonical"]},
+                    "Use the glossary term seen on related pages.")
     if m == "J11":
         hint = (block.get("hint") or "").split()
         return make({"action": "add_button_label", "label": (" ".join(hint[:2]).title() if hint else "Open")[:40], "placement": "after_icon"},

@@ -79,6 +79,35 @@ describe('replaceElement', () => {
     apply(doc, []);
     expect(doc.querySelector('em')?.textContent).toBe('this');
   });
+
+  it('reorders navigation only while the reviewed labels and targets are in their original order', () => {
+    const first = '<a href="#" data-orig-href="/first">First</a>';
+    const second = '<a href="/second">Second</a>';
+    const nav = (links: string) => `<nav data-cid="nav">${links}</nav>`;
+    const patch: Patch = {
+      kind: 'replaceElement',
+      selector: '[data-cid="nav"]',
+      html: nav(second + first),
+      expectedNavigation: [
+        ['First', '/first'],
+        ['Second', '/second'],
+      ],
+    };
+
+    const unchanged = pageWith(nav(first + second));
+    apply(unchanged, [patch]);
+    expect(unchanged.querySelector('nav')?.innerHTML).toBe(second + first);
+
+    for (const links of [
+      first.replace('First', 'A different label') + second,
+      first.replace('/first', '/other') + second,
+      second + first,
+    ]) {
+      const changed = pageWith(nav(links));
+      apply(changed, [patch]);
+      expect(changed.body.innerHTML).toBe(nav(links));
+    }
+  });
 });
 
 describe('setStyle', () => {

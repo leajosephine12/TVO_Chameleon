@@ -31,7 +31,11 @@ export function useReviewSession(repository: ReviewRepository, page: ReviewedPag
               ...previous,
               targetFrame: null,
               lessonTabs: [],
-              versions: previous.versions.map((version) => ({ ...version, suggestions: [] })),
+              versions: previous.versions.map((version) => ({
+                ...version,
+                suggestions: [],
+                crawl: undefined,
+              })),
             },
         );
       }

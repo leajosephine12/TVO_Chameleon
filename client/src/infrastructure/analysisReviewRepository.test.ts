@@ -99,13 +99,19 @@ function backendReturning(...results: Array<Recommendation[] | Error>) {
     modelError: null,
     layoutError: null,
   }));
+  const analyzeCrawl = vi.fn<AnalysisGateway['analyzeCrawl']>(async () => ({
+    recommendations: [],
+    modelError: null,
+    layoutError: null,
+  }));
   const gateway: AnalysisGateway = {
     analyze,
     analyzeGeneral,
+    analyzeCrawl,
     adapt: async () => ({ adaptedHtml: '', injectedCss: '', applied: [], skipped: [] }),
     adaptGeneral: async () => ({ adaptedHtml: '', applied: [], skipped: [] }),
   };
-  return { analyze, analyzeGeneral, gateway, modelLevels };
+  return { analyze, analyzeGeneral, analyzeCrawl, gateway, modelLevels };
 }
 
 // The repository logs the technical reason for a missing analysis; keep that out of the test output.
@@ -132,6 +138,91 @@ const dyslexiaOf = (session: { versions: Array<{ id: string }> }) =>
   };
 
 describe('createAnalysisReviewRepository', () => {
+  it('only fills the missing crawl cache and preserves existing page results', async () => {
+    const source = 'https://lesson.example/unit';
+    serveLesson();
+    const { analyze, analyzeGeneral, analyzeCrawl, gateway } = backendReturning([ITALIC_IN_ACTION_TAB]);
+    const before = await createAnalysisReviewRepository(fallback, gateway, samplePage).loadSession(
+      capturedPage,
+    );
+    const html = `<html data-captured-from="${source}"><nav data-cid="nav">Overview Help</nav>${LESSON}</html>`;
+    serveLesson(html);
+    analyzeCrawl.mockResolvedValue({
+      recommendations: [
+        {
+          ...SPLIT_IN_MINDS_ON_TAB,
+          type: 'N4',
+          block_id: 'nav-1',
+          title: 'Navigation order',
+          preview_html: '<nav data-cid="nav">Help Overview</nav>',
+          evidence_type: 'crawl',
+          evidence_pages: [source, 'https://lesson.example/related'],
+          evidence_websites: ['https://lesson.example'],
+        },
+      ],
+      modelError: null,
+      layoutError: null,
+      crawl: {
+        enabled: true,
+        pages: [source, 'https://lesson.example/related'],
+        websites: ['https://lesson.example'],
+        metrics: ['N4'],
+        warnings: [],
+      },
+    });
+    const repository = createAnalysisReviewRepository(fallback, gateway, samplePage);
+    const session = await repository.loadSession(capturedPage);
+    const reopened = await createAnalysisReviewRepository(fallback, gateway, samplePage).loadSession(
+      capturedPage,
+    );
+
+    expect(analyzeCrawl.mock.calls[0].slice(1)).toEqual([source, capturedPage.url]);
+    expect(session.versions[0].suggestions[0]).toEqual(before.versions[0].suggestions[0]);
+    expect(session.versions[0].suggestions[1].crawlEvidence?.pages).toEqual([
+      source,
+      'https://lesson.example/related',
+    ]);
+    expect(session.versions[0].crawl?.websites).toEqual(['https://lesson.example']);
+    expect(reopened).toEqual(session);
+    expect(analyze).toHaveBeenCalledTimes(3);
+    expect(analyzeGeneral).toHaveBeenCalledTimes(1);
+    expect(analyzeCrawl).toHaveBeenCalledTimes(1);
+    await repository.loadSession(capturedPage, { forceAnalysis: true });
+    expect(analyze).toHaveBeenCalledTimes(6);
+    expect(analyzeGeneral).toHaveBeenCalledTimes(2);
+    expect(analyzeCrawl).toHaveBeenCalledTimes(2);
+  });
+
+  it('gives identical suggestions one approval and preserves single-page suggestions when patches conflict', async () => {
+    const source = 'https://lesson.example/unit';
+    serveLesson(`<html data-captured-from="${source}">${LESSON}</html>`);
+    const { analyzeCrawl, gateway } = backendReturning([]);
+    const duplicate = {
+      ...SPLIT_IN_MINDS_ON_TAB,
+      id: 'cross-page-1',
+      type: 'J13',
+      evidence_type: 'crawl' as const,
+      evidence_pages: [source, 'https://lesson.example/related'],
+    };
+    analyzeCrawl.mockResolvedValue({
+      recommendations: [
+        duplicate,
+        { ...duplicate, id: 'cross-page-2', preview_html: '<p data-cid="a">Another edit.</p>' },
+      ],
+      modelError: null,
+      layoutError: null,
+      crawl: { enabled: true, pages: [source], websites: [], metrics: [], warnings: [] },
+    });
+    const session = await createAnalysisReviewRepository(fallback, gateway, samplePage).loadSession(
+      capturedPage,
+    );
+    const suggestions = session.versions[0].suggestions;
+
+    expect(suggestions).toHaveLength(1);
+    expect(suggestions[0].id).toContain('#general-S1:');
+    expect(suggestions[0].crawlEvidence?.pages).toEqual(duplicate.evidence_pages);
+  });
+
   it('gives the lesson tabs and puts each suggestion under the tab it is in', async () => {
     serveLesson();
     const { gateway } = backendReturning([ITALIC_IN_ACTION_TAB]);

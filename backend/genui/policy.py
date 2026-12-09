@@ -89,15 +89,27 @@ POLICY: dict[str, MetricPolicy] = {
                        "Say where the link goes or what it does, in a few words."),
     "J9": MetricPolicy("Menu labels are too alike", "cognitive", ("set_link_text",), 2, "block",
                        "Rename this link so it differs from the other label under 'labels': say what is different about it."),
+    "J7": MetricPolicy("Link text points to different pages", "wcag", ("set_link_text",), 4, "block",
+                       "Make this link label specific to its destination and distinguish it from the other targets."),
+    "J8": MetricPolicy("Link text varies for the same page", "wcag", ("set_link_text",), 4, "block",
+                       "Use the clearest label already used for this destination elsewhere in the unit."),
+    "J6": MetricPolicy("Link text may not match its destination", "wcag", ("set_link_text",), 4, "block",
+                       "Choose a label from allowed_labels only if the destination evidence confirms the link's purpose."),
     "J11": MetricPolicy("Icon has no text", "wcag", ("add_button_label",), 4, "block",
                         "Add a short visible label for what the button does."),
     "J12": MetricPolicy("Alt text is missing or generic", "wcag", ("set_alt_text",), 4, "block",
                         "Describe what the image shows or does, in one short sentence."),
+    "J13": MetricPolicy("Terminology differs across pages", "cognitive", ("replace_text",), 4, "block",
+                        "Replace exactly the quoted term with the glossary form shown in the finding."),
     "J14": MetricPolicy("Button label is vague", "wcag", ("set_button_label",), 4, "block",
                         "Use a verb plus an object, such as 'Send application'."),
     "J15": MetricPolicy("Unclear reference", "reading", ("replace_text",), 2, "judgement",
                         "Replace 'this', 'it' or 'the above' with what it refers to."),
     # --- navigation ---
+    "N4": MetricPolicy("Navigation order differs across pages", "cognitive", ("reorder_navigation",), 1, "block",
+                       "Reorder existing items to match the observed order across sampled pages. Keep every item."),
+    "N5": MetricPolicy("Help link position differs across pages", "cognitive", ("reorder_navigation",), 1, "block",
+                       "Move the help link to target_position. Keep every other navigation item in its relative order."),
     "N8": MetricPolicy("Menu is too large", "cognitive", ("split_list",), 2, "block",
                        f"Cut it into lists under short headings, at most {_t('N8', 'max_links')} links each."),
     "L11": MetricPolicy("Icon has no text next to it", "cognitive", ("add_image_label",), 4, "block",
@@ -134,7 +146,7 @@ HEADING_REWRITES = tuple(m for m, p in POLICY.items() if p.scope == "heading") +
 # How much a reader notices a change. Selection breaks ties with it (before the PDF's tier), so a page's budget
 # goes to changes of structure and labels before it goes to one more reworded sentence.
 ACTION_RANK = {
-    **dict.fromkeys(("split_into_steps", "text_to_list", "split_list", "split_list_item", "split_paragraph",
+    **dict.fromkeys(("split_into_steps", "text_to_list", "split_list", "split_list_item", "split_paragraph", "reorder_navigation",
                      "add_section_heading", "add_heading_before"), 0),  # structure
     **dict.fromkeys(("set_link_text", "set_button_label", "add_button_label", "add_image_label", "set_alt_text",
                      "explain_term", "stop_autoplay"), 1),  # labels and controls

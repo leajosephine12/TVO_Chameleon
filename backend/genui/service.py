@@ -17,6 +17,7 @@ from pydantic import TypeAdapter, ValidationError
 
 from .advice import advice_recommendations, is_lesson_frame
 from .computed import COMPUTED_METRICS, computed_recommendations
+from .crawl import crawl_unit, measure_crawl
 from .measure import measure
 from .planner import PlanResult, plan_changes
 from .schemas import A11yRecommendation
@@ -43,34 +44,72 @@ def _capped(findings: list[dict], per_metric: int = 10) -> list[dict]:
     return out
 
 
-def analyze_general(html: str, url: str | None = None, rendered: dict | None = None, *, vision_caller=None,
-                    **plan_options) -> dict:
+def analyze_general(
+    html: str,
+    url: str | None = None,
+    rendered: dict | None = None,
+    *,
+    crawl: bool = False,
+    crawl_url: str | None = None,
+    crawl_only: bool = False,
+    vision_caller=None,
+    **plan_options,
+) -> dict:
     findings = measure(html, url, uncapped=True)
     if rendered:
         findings += rendered["findings"]
+    crawl_snapshot = None
+    crawl_findings = []
+    crawl_report = {"enabled": False, "pages": [], "websites": [], "metrics": [], "warnings": []}
+    if crawl or crawl_only:
+        seed_url = crawl_url or url
+        if not seed_url:
+            raise ValueError("crawl=True requires the analyzed page's absolute URL.")
+        crawl_snapshot = crawl_unit(seed_url, html)
+        crawl_findings = measure_crawl(crawl_snapshot)
+        findings.extend(crawl_findings)
+        crawl_report = crawl_snapshot.report()
+        crawl_report["report_findings"] = [
+            {"metric_id": f["metric_id"], "detail": f["detail"], "pages": f["crawl"]["pages"]}
+            for f in _capped([f for f in crawl_findings if f.get("report_only") and f["metric_id"] != "N9"], 5)
+        ]
+        crawl_report["navigation"] = next(f["measured"] for f in crawl_findings if f["metric_id"] == "N9")
     # Layout fixes are computed, not proposed: they ship even when the model step fails (see computed.py).
-    recommendations, computed_rejected = computed_recommendations(html, findings)
+    recommendations, computed_rejected = ([], []) if crawl_only else computed_recommendations(html, findings)
     report, model_error = None, None
     try:
-        for_model = [f for f in findings if f["metric_id"] not in COMPUTED_METRICS]
-        plan = plan_changes(html, for_model, **{"start_id": len(recommendations) + 1, **plan_options})
-        # The model's changes first: a reviewer should meet a list or a heading before the page's line spacing.
+        for_model = crawl_findings if crawl_only else [f for f in findings if f["metric_id"] not in COMPUTED_METRICS]
+        options = {"start_id": len(recommendations) + 1, **plan_options}
+        if crawl_only:
+            options["judgement"] = False
+        plan = plan_changes(
+            html, for_model, crawl_snapshot=crawl_snapshot, baseline_findings=findings, **options,
+        )
         recommendations, report = plan.recommendations + recommendations, plan.report()
         report["rejected"] = computed_rejected + report["rejected"]
     except MODEL_ERRORS as e:
         model_error = str(e)  # the measured findings still ship; the UI can say the model step failed
         report = PlanResult(recommendations=recommendations, rejected=computed_rejected).report()
-    # measured, with nothing to apply
-    recommendations = recommendations + advice_recommendations(html, findings, lesson_frame=is_lesson_frame(url))
     vision_error = None
-    if rendered and rendered.get("screenshot") and (vision_enabled() or vision_caller):
-        try:  # its own call: a model that cannot take images must not cost the page its other recommendations
-            recommendations += vision_advice(rendered["screenshot"], config=plan_options.get("config"),
-                                             transport=plan_options.get("transport"), caller=vision_caller)
-        except MODEL_ERRORS as e:
-            vision_error = str(e)
-    return {"level": "general", "recommendations": recommendations, "model_error": model_error, "vision_error": vision_error,
-            "findings": _capped(findings), "guardrails": report}
+    if not crawl_only:
+        recommendations += advice_recommendations(html, findings, lesson_frame=is_lesson_frame(url))
+        if rendered and rendered.get("screenshot") and (vision_enabled() or vision_caller):
+            try:
+                recommendations += vision_advice(
+                    rendered["screenshot"], config=plan_options.get("config"),
+                    transport=plan_options.get("transport"), caller=vision_caller,
+                )
+            except MODEL_ERRORS as e:
+                vision_error = str(e)
+    return {
+        "level": "general",
+        "recommendations": recommendations,
+        "model_error": model_error,
+        "vision_error": vision_error,
+        "findings": _capped(crawl_findings if crawl_only else findings),
+        "guardrails": report,
+        "crawl": crawl_report,
+    }
 
 
 def _edited_change(rec: A11yRecommendation, html: str) -> tuple[dict | None, str | None]:

@@ -25,13 +25,14 @@ import re
 from collections import Counter
 
 from accessibility_metrics.thresholds import THRESHOLDS
-from app.model.adapted_renderer import apply_adapted_spec
+from app.model.adapted_renderer import apply_adapted_spec, navigation_items, navigation_signature
 from app.model.adapted_ui import _find
-from app.model.adapted_ui_spec import AdaptedUISpec, ReplaceText, parse_css
+from app.model.adapted_ui_spec import AdaptedUISpec, NavigationOrder, ReorderNavigation, ReplaceText, parse_css
 from app.model.guards import lost_facts, numbers_in
 from pydantic import ValidationError
 
 from .context import Context
+from .crawl import measure_crawl
 from .measure import measure
 from .policy import ACTION_RANK, FORMULA_KEYS, HEADING_REWRITES, JUDGEMENT_SCOPES, MAX_CHANGES, POLICY, TIER_ORDER
 from .schemas import Proposal, RewriteText
@@ -39,7 +40,10 @@ from .schemas import Proposal, RewriteText
 _SEVERITY_RANK = {"high": 0, "medium": 1, "low": 2}
 _CSS_METRICS = {m for m, p in POLICY.items() if p.actions == ("set_style",)}
 # Counts that must not go up after any change (formula scores are compared per block instead).
-_REGRESSION_METRICS = ("T3", "T4", "S1", "S2", "S3", "S5", "T8", "J4", "J5", "J9", "J11", "J12", "J14", "N8", "L11", "M1")
+_REGRESSION_METRICS = (
+    "T3", "T4", "S1", "S2", "S3", "S5", "T8", "J4", "J5", "J6", "J7", "J8", "J9",
+    "J11", "J12", "J13", "J14", "N4", "N5", "N8", "L11", "M1",
+)
 _GENERIC_HEADINGS = {"introduction", "more", "overview", "section", "heading", "untitled", "part 1", "part 2"}
 _ALT_PREFIXES = ("image of", "picture of", "photo of", "graphic of", "icon of")
 _WORD = re.compile(r"[a-z0-9]+")
@@ -58,13 +62,37 @@ def build_change(p: Proposal, ctx: Context):
     from the model's replacement of the flagged words, so the rest of the block cannot drift."""
     if p.block_id not in ctx.index and p.block_id != "page":
         raise ValueError(f"block {p.block_id} does not exist; use only the block_ids you were given.")
+    if p.metric_id in {"J6", "J13", "N5"}:
+        observed = [f["measured"] for f in ctx.findings_for(p.metric_id) if f["block_id"] == p.block_id]
+        if p.metric_id == "J6" and p.change.action == "set_link_text":
+            if not any(p.change.text in m["allowed_labels"] for m in observed):
+                raise ValueError("the label must come from the observed destination title or H1.")
+        if p.metric_id == "J13" and isinstance(p.change, RewriteText):
+            if not any((p.change.original, p.change.value) == (m["original"], m["canonical"]) for m in observed):
+                raise ValueError("replace only the observed term with its glossary form.")
+        if p.metric_id == "N5" and p.change.action == "reorder_navigation":
+            if not any(_moves_only_help(p.change.item_ids, m) for m in observed):
+                raise ValueError("move only the help item to the observed position.")
     if isinstance(p.change, RewriteText):
         text = ctx.text(p.block_id)
         match = _find(text, p.change.original)
         if match is None:
             raise ValueError(f"'original' is not in block {p.block_id}; copy it exactly.")
         return ReplaceText(block_id=p.block_id, value=text[: match.start()] + p.change.value + text[match.end():])
+    if isinstance(p.change, NavigationOrder):
+        tag = ctx.index.get(p.block_id)
+        items = navigation_items(tag) if tag is not None else []
+        if len(items) != len(p.change.item_ids):
+            raise ValueError("the proposed order must use every item in one flat navigation")
+        return ReorderNavigation(**p.change.model_dump(), expected_items=navigation_signature(items))
     return p.change
+
+
+def _moves_only_help(item_ids: list[str], measured: dict) -> bool:
+    expected = [item["block_id"] for item in measured["items"]]
+    help_id = expected.pop(measured["seed_position"]["position"] - 1)
+    expected.insert(measured["target_position"] - 1, help_id)
+    return item_ids == expected
 
 
 def _expected(change) -> str | None:
@@ -148,6 +176,8 @@ def facts_preserved(p: Proposal, ctx: Context, change) -> list[str]:
         # A heading is a label in Title Case, so capitals are not names here; its numbers ('Activity 4') still are facts.
         lost = sorted(numbers_in(p.change.original) - numbers_in(p.change.value))
         return [f"the heading lost number(s) {', '.join(lost)}. Keep every number."] if lost else []
+    if p.metric_id == "J13":
+        return []  # build_change only permits the exact glossary replacement
     if isinstance(p.change, RewriteText):
         before, after = p.change.original, p.change.value
     elif _items_text(change):
@@ -306,6 +336,12 @@ def rationale_numbers(p: Proposal, ctx: Context, change) -> list[str]:
 # ---------- 10-12 apply it, then measure again ----------
 
 def _count(findings: list[dict], metric: str) -> int:
+    if metric in {"N4", "N5"}:
+        return sum(len(f["measured"]["different_pages"]) for f in findings if f["metric_id"] == metric)
+    if metric == "J8":
+        return sum(1 for f in findings if f["metric_id"] == metric and not f.get("report_only"))
+    if metric == "J13":
+        return sum(f["measured"]["occurrences"] for f in findings if f["metric_id"] == metric)
     return sum(1 for f in findings if f["metric_id"] == metric)
 
 
@@ -313,6 +349,14 @@ def _score(findings: list[dict], metric: str, block_id: str) -> float | None:
     key = FORMULA_KEYS[metric]
     values = [f["measured"][key] for f in findings if f["metric_id"] == metric and f["block_id"] == block_id and key in f["measured"]]
     return max(values) if values else None
+
+
+def _measure_after(html: str, ctx: Context) -> list[dict]:
+    url = ctx.crawl_snapshot.seed_url if ctx.crawl_snapshot else None
+    findings = measure(html, url=url, uncapped=True)
+    if ctx.crawl_snapshot:
+        findings.extend(measure_crawl(ctx.crawl_snapshot, seed_html=html))
+    return findings
 
 
 def applies_cleanly(p: Proposal, ctx: Context, change) -> list[str]:
@@ -327,7 +371,7 @@ def applies_cleanly(p: Proposal, ctx: Context, change) -> list[str]:
 def _after(ctx: Context) -> list[dict]:
     """The changed page, measured once per proposal (the page can be a megabyte of HTML, so this is the slow step)."""
     if ctx.after_findings is None:
-        ctx.after_findings = measure(ctx.applied_html, uncapped=True)
+        ctx.after_findings = _measure_after(ctx.applied_html, ctx)
     return ctx.after_findings
 
 
