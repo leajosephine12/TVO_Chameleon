@@ -25,6 +25,7 @@ export interface PageBlock {
   tabId: string | null;
 }
 
+/** The text with every run of spaces, tabs and line breaks turned into one space, and no space at either end. */
 export const collapseWhitespace = (text: string): string => text.replace(/\s+/g, ' ').trim();
 
 /** The text a piece of HTML shows, with whitespace collapsed. */
