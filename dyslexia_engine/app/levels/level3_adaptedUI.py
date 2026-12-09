@@ -49,6 +49,7 @@ TYPE_TOC, TYPE_FLOWCHART, TYPE_SIGNPOST = "table_of_contents", "flowchart", "vis
 MAX_FLOWCHART_CANDIDATES = 8   # bounds the size of the model call
 MIN_PROCESS_WORDS = 12
 MAX_PROCESS_WORDS = 150
+MIN_MOCK_STEPS = 2             # the mock skips a block with fewer usable steps than this
 
 # Icon kinds come from the guideline's params["examples"]; this file only knows how to draw them.
 _ICON_GLYPHS = {"important": "⚠️", "tip": "💡", "note": "ℹ️", "example": "✏️", "download": "⬇️"}
@@ -61,6 +62,14 @@ _KIND_WORDS = {
 _LABEL_PREFIX = re.compile(r"^\s*(important|warning|caution|tip|hint|note|example)\s*[:\-–—]", re.I)
 _SIGNPOST_TAGS = ["p", "div", "aside", "li", "blockquote", "section", "a"]
 _TOC_HINT = re.compile(r"(^|[\s_-])toc($|[\s_-])|table[-_ ]of[-_ ]contents|genui-toc", re.I)
+
+# Mock only: split a block into step labels without a model.
+_STEP_SPLIT = re.compile(r"(?<=[.!?])\s+|\s*;\s*|,\s*(?:and\s+)?(?:then\s+)?|\s+and then\s+", re.I)
+_STEP_CUE_PREFIX = re.compile(
+    r"^\s*(?:step\s*\d+\s*[:.\-–—]?\s*|first(?:ly)?\s*,?\s*|second(?:ly)?\s*,?\s*|then\s*,?\s*|next\s*,?\s*"
+    r"|after that\s*,?\s*|finally\s*,?\s*|lastly\s*,?\s*|and\s+)",
+    re.I,
+)
 
 
 # ---- shared helpers ----------------------------------------------------------
@@ -315,7 +324,10 @@ def _flowchart_candidates(soup: BeautifulSoup, index: dict, cues: list[str]) -> 
         items = len(tag.find_all("li", recursive=False)) if tag.name in {"ol", "ul"} else 0
         hits = _cue_hits(text, cues)
         if (tag.name == "ol" and items >= 3) or len(hits) >= 2:
-            found.append({"block_id": block_id, "text": text, "element": tag.name, "list_items": items, "cues_found": hits})
+            # the real <li> texts, so the mock can build labels from the lesson's own steps
+            steps = [visible_text(li) for li in tag.find_all("li", recursive=False)] if tag.name in {"ol", "ul"} else []
+            found.append({"block_id": block_id, "text": text, "element": tag.name, "list_items": items,
+                          "cues_found": hits, "steps": steps})
             chosen.add(id(tag))
         if len(found) >= MAX_FLOWCHART_CANDIDATES:
             break
@@ -341,9 +353,23 @@ def check_flowchart_recs(recs: list[Recommendation], *, block_text: dict[str, st
 
 
 def _evidence_from_sources(recs: list[Recommendation]) -> list[Recommendation]:
-    """The model never writes the citation: evidence always comes from Guideline.source."""
+    """The model never writes the citation or the severity: both are set here."""
     g = _by_id().get(FLOWCHART_RULE)
-    return [r.model_copy(update={"evidence": _evidence(g)}) for r in recs] if g else recs
+    return [r.model_copy(update={"evidence": _evidence(g), "severity": "medium"}) for r in recs] if g else recs
+
+
+def _mock_step_labels(block: dict, max_words: int) -> list[str]:
+    """Mock only: short step labels taken from the block's own steps (list items if it is a list, else its clauses)."""
+    parts = block.get("steps") or _STEP_SPLIT.split(block["text"])
+    labels = []
+    for part in parts:
+        part = _STEP_CUE_PREFIX.sub("", part or "").strip(" .!?:;,-–—")
+        label = " ".join(part.split()[:max_words])
+        if len(label) > MAX_LABEL_CHARS:
+            label = label[:MAX_LABEL_CHARS].rsplit(" ", 1)[0]
+        if label:
+            labels.append(label[0].upper() + label[1:])
+    return labels[:MAX_ITEMS]
 
 
 # internal function for testing (same role as generate_text_recommendations in level 2)
@@ -373,11 +399,29 @@ def generate_flowchart_recommendations(
     instructions = build_level3_instructions({FLOWCHART_RULE})
     if max_recommendations:
         instructions += f"\n- At most {max_recommendations} recommendations."
-    messages = build_messages(instructions, RecommendationList, {"blocks": blocks, "findings": findings})
+    # "steps" is only for the mock, so it is kept out of what the model sees
+    model_blocks = [{"block_id": b["block_id"], "text": b["text"]} for b in blocks]
+    messages = build_messages(instructions, RecommendationList, {"blocks": model_blocks, "findings": findings})
     recs = run_recommendation_task(
         task=TASK, messages=messages, checks=tuple(checks),
         max_retries=max_retries, config=config, transport=transport, caller=caller,
     )
+    if config.mock:
+        # the mock ignores its input: build each suggestion from a real block's own steps, and skip blocks
+        # that do not have enough steps, so a lesson never gets another lesson's labels
+        usable = []
+        for b in blocks:
+            labels = _mock_step_labels(b, max_words)
+            if len(labels) >= MIN_MOCK_STEPS:
+                usable.append((b, labels))
+        recs = [
+            r.model_copy(update={
+                "block_id": b["block_id"],
+                "original": b["text"],
+                "suggestion": " -> ".join(labels),
+            })
+            for r, (b, labels) in zip(recs, usable)
+        ]
     recs = _evidence_from_sources(recs)
     return renumber(cap_by_severity(recs, max_recommendations), start_id)
 
@@ -503,7 +547,7 @@ def analyze_level3(
         if candidates:
             model_findings = {"blocks": [{k: c[k] for k in ("block_id", "element", "list_items", "cues_found")} for c in candidates]}
             recs += generate_flowchart_recommendations(
-                [{"block_id": c["block_id"], "text": c["text"]} for c in candidates],
+                [{"block_id": c["block_id"], "text": c["text"], "steps": c["steps"]} for c in candidates],
                 model_findings,
                 start_id=len(recs) + 1,
                 max_recommendations=max_recommendations or DEFAULT_MAX_RECOMMENDATIONS,

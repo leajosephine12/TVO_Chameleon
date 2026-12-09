@@ -191,6 +191,11 @@ html body *:not(#_)::after {{
   box-shadow: none !important;
 }}
 
+/* keep the lesson tab bar a solid light colour (doubled :not(#_) so it outranks the rule above) */
+html body :is(nav, [role="tablist"], :has(> [data-tab-trigger]), :has(> * > [data-tab-trigger])):not(#_):not(#_) {{
+  background-color: #FAF3E0 !important;
+}}
+
 html body *:not(#_) {{ color: inherit !important; }}
 a {{ color: {LINK_COLOR} !important; }}
 """

@@ -5,9 +5,42 @@ import type { NavigationLink } from '../domain/analysis';
 export const MARKER = 'data-chameleon';
 /** Set on every element the selected suggestion is about, so each one gets the same red outline. */
 export const HIGHLIGHT_ATTR = 'data-chameleon-highlight';
+/** Set, in addition, only on a highlighted element that is hidden (skip link, screen-reader-only text). */
+export const REVEAL_ATTR = 'data-chameleon-reveal';
 /** The outline's red. It matches --accent in styles.css, which the panel uses for the open suggestion. */
 export const HIGHLIGHT_COLOUR = '#b93a0f';
-const HIGHLIGHT_CSS = `[${HIGHLIGHT_ATTR}] { outline: 3px solid ${HIGHLIGHT_COLOUR} !important; outline-offset: 2px !important; }`;
+
+const HIGHLIGHT_CSS = `
+[${HIGHLIGHT_ATTR}] {
+  outline: 3px solid ${HIGHLIGHT_COLOUR} !important;
+  outline-offset: 2px !important;
+}
+/* reveal declarations apply only to elements that are actually hidden, so normal elements keep their layout */
+[${REVEAL_ATTR}] {
+  position: static !important;
+  clip: auto !important;
+  clip-path: none !important;
+  width: auto !important;
+  height: auto !important;
+  overflow: visible !important;
+  opacity: 1 !important;
+  visibility: visible !important;
+}`;
+
+/** True for elements made invisible on purpose but still present: skip links, sr-only text, opacity 0. */
+function isVisuallyHidden(el: Element): boolean {
+  const view = el.ownerDocument.defaultView;
+  if (!view) return false;
+  const style = view.getComputedStyle(el);
+  if (style.display === 'none') return false; // the reveal rules cannot show this, so leave it alone
+  if (style.visibility === 'hidden' || parseFloat(style.opacity) === 0) return true;
+  if ((style.position === 'absolute' || style.position === 'fixed') && /^rect\(/.test(style.clip)) return true;
+  const rect = el.getBoundingClientRect();
+  if (rect.width <= 2 && rect.height <= 2) return true; // the usual 1px x 1px sr-only box
+  // Off the top or left of the page itself (skip links at left: -9999px or top: -40px).
+  // Scroll offsets are added so an element merely scrolled out of view does not count.
+  return rect.right + view.scrollX <= 0 || rect.bottom + view.scrollY <= 0;
+}
 
 type Undo = () => void;
 const undos = new WeakMap<Document, Undo[]>();
@@ -78,13 +111,16 @@ function matchesNavigation(target: Element, expected: NavigationLink[]): boolean
 /**
  * Puts a document in the state these patches describe, first removing anything added last time.
  * `highlightSelector` may match several elements, and all of them are outlined, including any that an
- * approved change replaces with new markup.
+ * approved change replaces with new markup. Only the ones that are actually hidden are also revealed.
  */
 export function applyPatches(doc: Document, patches: Patch[], highlightSelector: string | null): void {
   doc.querySelectorAll(`[${MARKER}]`).forEach((el) => el.remove());
   (undos.get(doc) ?? []).reverse().forEach((undo) => undo());
   undos.delete(doc);
-  doc.querySelectorAll(`[${HIGHLIGHT_ATTR}]`).forEach((el) => el.removeAttribute(HIGHLIGHT_ATTR));
+  doc.querySelectorAll(`[${HIGHLIGHT_ATTR}], [${REVEAL_ATTR}]`).forEach((el) => {
+    el.removeAttribute(HIGHLIGHT_ATTR);
+    el.removeAttribute(REVEAL_ATTR);
+  });
 
   // Found before the patches run, because a replaced element is no longer on the page to be found after.
   const highlighted = new Set<Element>(highlightSelector ? doc.querySelectorAll(highlightSelector) : []);
@@ -127,13 +163,17 @@ export function applyPatches(doc: Document, patches: Patch[], highlightSelector:
     Array.from(template.content.children).forEach((el) => el.setAttribute(MARKER, ''));
     target[patch.position](template.content);
   });
-  highlighted.forEach((el) => {
-    if (el.isConnected) el.setAttribute(HIGHLIGHT_ATTR, '');
-  });
   css.push(HIGHLIGHT_CSS);
 
   const style = doc.createElement('style');
   style.setAttribute(MARKER, '');
   style.textContent = css.join('\n');
   doc.head.append(style);
+
+  // The hidden check runs before any attribute is set, so one element's reveal cannot change another's
+  // measurements, and after the style element is in, so it sees the page's real styles.
+  const connected = Array.from(highlighted).filter((el) => el.isConnected);
+  const hidden = connected.filter(isVisuallyHidden);
+  connected.forEach((el) => el.setAttribute(HIGHLIGHT_ATTR, ''));
+  hidden.forEach((el) => el.setAttribute(REVEAL_ATTR, ''));
 }
