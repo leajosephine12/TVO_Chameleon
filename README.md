@@ -72,10 +72,10 @@ The server only accepts connections from this computer. To reach it from elsewhe
 
 A learning activity page (one with a single lesson frame) is captured and reviewed as the lesson alone, without the TVO site around it. Course and collection pages, which have no single lesson, are still shown whole.
 
-Open http://localhost:3000, paste a TVO Learn link and press "Capture page". A capture can take a few minutes.
+Open http://localhost:3000, press "Capture a page" in the top bar, paste a TVO Learn link and press "Capture". A capture can take a few minutes.
 
 For client development, run `npm start` in the repository root and `npm run dev` in `client/`
-(http://localhost:5173 forwards `/api` and `/snapshots` to the server). See `client/README.md`.
+(http://localhost:5173 forwards `/api`, `/snapshots` and `/backend` to the server). See `client/README.md`.
 
 ### What the review shows
 
